@@ -1,0 +1,39 @@
+# Build outputs
+build/
+cmake-build-*/
+*.exe
+*.obj
+*.o
+*.a
+*.lib
+*.dll
+*.so
+*.apk
+*.aab
+
+# Generated static-recompiled C files (derived from user's ROM)
+generated/
+
+# NEVER commit copyrighted ROMs, patches, or saves
+*.nes
+*.ips
+*.bps
+*.ups
+*.sav
+*.state
+roms/
+patches/
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/app/build/
+android/app/.cxx/
+android/build/
+.idea/
+*.iml
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
