@@ -22,31 +22,76 @@
 
 static ct2_nes_t g_nes;
 static bool g_running = true;
-static bool g_fast_forward = false;
+static bool g_hold_boost = false;
+static int  g_speed_idx = 0; /* 0=1x, 1=1.5x, 2=2x, 3=3x */
+static const double k_speeds[4] = { 1.0, 1.5, 2.0, 3.0 };
+static const char  *k_speed_labels[4] = { "1x", "1.5x", "2x", "3x" };
+
 static char g_rom_path[MAX_PATH] = {0};
 static char g_patch_path[MAX_PATH] = {0};
 static int  g_save_slot = 1;
-static char g_sram_path[MAX_PATH] = "ct2_save.sav";
+static const char *g_config_path   = "ct2_config.ini";
+static const char *g_autosave_path = "ct2_autosave.state";
+static const char *g_sram_path     = "ct2_save.sav";
 
-static void get_slot_path(int slot, char *out, size_t cap) {
-    snprintf(out, cap, "ct2_slot%d.state", slot);
-}
-
-static void update_title(HWND hwnd, const char *status) {
-    char title[256];
-    if (status && status[0]) {
-        snprintf(title, sizeof(title), "CT2-Recomp (PC) [Slot %d] — %s", g_save_slot, status);
-    } else {
-        snprintf(title, sizeof(title), "CT2-Recomp (PC) [Slot %d] — F2 Slot | F5 Save | F7 Load | LShift 3x", g_save_slot);
-    }
-    SetWindowTextA(hwnd, title);
-}
+static bool g_prev_lb = false;
 
 /* WinMM waveOut audio */
 static HWAVEOUT g_wave_out = NULL;
 static WAVEHDR g_wave_hdrs[AUDIO_BUFFERS];
 static int16_t g_wave_bufs[AUDIO_BUFFERS][AUDIO_BUF_SAMPLES];
 static int g_wave_idx = 0;
+
+static void get_slot_path(int slot, char *out, size_t cap) {
+    snprintf(out, cap, "ct2_slot%d.state", slot);
+}
+
+static bool file_exists(const char *path) {
+    if (!path || !path[0]) return false;
+    DWORD attr = GetFileAttributesA(path);
+    return (attr != INVALID_FILE_ATTRIBUTES) && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static void save_config(void) {
+    FILE *f = fopen(g_config_path, "w");
+    if (!f) return;
+    fprintf(f, "rom=%s\n", g_rom_path);
+    fprintf(f, "patch=%s\n", g_patch_path);
+    fprintf(f, "slot=%d\n", g_save_slot);
+    fclose(f);
+}
+
+static void load_config(void) {
+    FILE *f = fopen(g_config_path, "r");
+    if (!f) return;
+    char line[MAX_PATH + 32];
+    while (fgets(line, sizeof(line), f)) {
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = '\0';
+        if (strncmp(line, "rom=", 4) == 0 && g_rom_path[0] == '\0') {
+            snprintf(g_rom_path, sizeof(g_rom_path), "%s", line + 4);
+        } else if (strncmp(line, "patch=", 6) == 0 && g_patch_path[0] == '\0') {
+            snprintf(g_patch_path, sizeof(g_patch_path), "%s", line + 6);
+        } else if (strncmp(line, "slot=", 5) == 0) {
+            int s = atoi(line + 5);
+            if (s >= 1 && s <= 5) g_save_slot = s;
+        }
+    }
+    fclose(f);
+}
+
+static void update_title(HWND hwnd, const char *status) {
+    if (!hwnd) return;
+    char title[256];
+    if (status && status[0]) {
+        snprintf(title, sizeof(title), "CT2-Recomp [Slot %d | %s] — %s",
+                 g_save_slot, k_speed_labels[g_speed_idx], status);
+    } else {
+        snprintf(title, sizeof(title), "CT2-Recomp [Slot %d | %s] — F2 Slot | F3 Speed | F5 Save | F7 Load | Ctrl+O ROM",
+                 g_save_slot, k_speed_labels[g_speed_idx]);
+    }
+    SetWindowTextA(hwnd, title);
+}
 
 static void audio_init(void) {
     WAVEFORMATEX wfx;
@@ -75,7 +120,7 @@ static void audio_submit(const int16_t *samples, size_t count) {
     if (!g_wave_out || count == 0) return;
     if (count > AUDIO_BUF_SAMPLES) count = AUDIO_BUF_SAMPLES;
     WAVEHDR *hdr = &g_wave_hdrs[g_wave_idx];
-    if (!(hdr->dwFlags & WHDR_DONE)) return; /* drop if behind */
+    if (!(hdr->dwFlags & WHDR_DONE)) return;
     memcpy(g_wave_bufs[g_wave_idx], samples, count * sizeof(int16_t));
     hdr->dwBufferLength = (DWORD)(count * sizeof(int16_t));
     waveOutWrite(g_wave_out, hdr, sizeof(WAVEHDR));
@@ -106,7 +151,56 @@ static bool open_file_dialog(HWND owner, const char *title, const char *filter, 
     return GetOpenFileNameA(&ofn) != FALSE;
 }
 
-static uint8_t poll_input(void) {
+static bool prompt_rom_and_patch(HWND owner) {
+    char new_rom[MAX_PATH] = {0};
+    char new_patch[MAX_PATH] = {0};
+    if (!open_file_dialog(owner, "Select Captain Tsubasa II (.nes) ROM",
+                          "NES ROMs (*.nes)\0*.nes\0All Files (*.*)\0*.*\0",
+                          new_rom, sizeof(new_rom))) {
+        return false;
+    }
+    int ask = MessageBoxA(owner,
+                          "Do you want to apply a language patch (.ips or .bps, e.g. Turkish/English)?\n(Your choice will be remembered for future launches.)",
+                          "CT2-Recomp — Optional Language Patch",
+                          MB_YESNO | MB_ICONQUESTION);
+    if (ask == IDYES) {
+        open_file_dialog(owner, "Select Language Patch (.ips / .bps)",
+                         "Patch Files (*.ips;*.bps)\0*.ips;*.bps\0All Files (*.*)\0*.*\0",
+                         new_patch, sizeof(new_patch));
+    }
+    snprintf(g_rom_path, sizeof(g_rom_path), "%s", new_rom);
+    snprintf(g_patch_path, sizeof(g_patch_path), "%s", new_patch);
+    save_config();
+    return true;
+}
+
+static bool load_current_rom(HWND owner, bool load_autosave) {
+    ct2_rom_t rom;
+    char err[256] = {0};
+    const char *patch_arg = (g_patch_path[0] && file_exists(g_patch_path)) ? g_patch_path : NULL;
+    if (!ct2_ines_load_file(g_rom_path, patch_arg, &rom, err, sizeof(err))) {
+        MessageBoxA(owner, err, "CT2-Recomp — ROM Load Error", MB_OK | MB_ICONERROR);
+        return false;
+    }
+
+    ct2_nes_init(&g_nes);
+#ifdef CT2_USE_STATIC_RECOMP
+    ct2_nes_set_recomp(&g_nes, ct2_recomp_dispatch, CT2_RECOMP_PRG_CRC32);
+#endif
+    if (!ct2_nes_load_rom(&g_nes, &rom)) {
+        ct2_ines_free(&rom);
+        MessageBoxA(owner, "Failed to initialize NES runtime.", "CT2-Recomp", MB_OK | MB_ICONERROR);
+        return false;
+    }
+    ct2_ines_free(&rom);
+    ct2_nes_load_sram_file(&g_nes, g_sram_path);
+    if (load_autosave && file_exists(g_autosave_path)) {
+        ct2_nes_load_state_file(&g_nes, g_autosave_path);
+    }
+    return true;
+}
+
+static uint8_t poll_input(HWND hwnd) {
     uint8_t b = 0;
     if (GetAsyncKeyState(VK_UP) & 0x8000 || GetAsyncKeyState('W') & 0x8000)     b |= CT2_BTN_UP;
     if (GetAsyncKeyState(VK_DOWN) & 0x8000 || GetAsyncKeyState('S') & 0x8000)   b |= CT2_BTN_DOWN;
@@ -117,7 +211,7 @@ static uint8_t poll_input(void) {
     if (GetAsyncKeyState(VK_RETURN) & 0x8000 || GetAsyncKeyState(VK_SPACE) & 0x8000) b |= CT2_BTN_START;
     if (GetAsyncKeyState(VK_RSHIFT) & 0x8000 || GetAsyncKeyState(VK_TAB) & 0x8000)   b |= CT2_BTN_SELECT;
 
-    g_fast_forward = ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0) || ((GetAsyncKeyState(VK_F1) & 0x8000) != 0);
+    g_hold_boost = ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0) || ((GetAsyncKeyState(VK_F1) & 0x8000) != 0);
 
     XINPUT_STATE xs;
     if (XInputGetState(0, &xs) == ERROR_SUCCESS) {
@@ -130,7 +224,14 @@ static uint8_t poll_input(void) {
         if (w & (XINPUT_GAMEPAD_X | XINPUT_GAMEPAD_Y))  b |= CT2_BTN_B;
         if (w & XINPUT_GAMEPAD_START)                   b |= CT2_BTN_START;
         if (w & XINPUT_GAMEPAD_BACK)                    b |= CT2_BTN_SELECT;
-        if (w & XINPUT_GAMEPAD_RIGHT_SHOULDER)          g_fast_forward = true;
+        if (w & XINPUT_GAMEPAD_RIGHT_SHOULDER)          g_hold_boost = true;
+
+        bool lb = (w & XINPUT_GAMEPAD_LEFT_SHOULDER) != 0;
+        if (lb && !g_prev_lb) {
+            g_speed_idx = (g_speed_idx + 1) % 4;
+            update_title(hwnd, NULL);
+        }
+        g_prev_lb = lb;
     }
     return b;
 }
@@ -150,6 +251,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         }
         if (wParam == VK_F2) {
             g_save_slot = (g_save_slot % 5) + 1;
+            save_config();
+            update_title(hwnd, NULL);
+        } else if (wParam == VK_F3) {
+            g_speed_idx = (g_speed_idx + 1) % 4;
             update_title(hwnd, NULL);
         } else if (wParam == VK_F5) {
             char spath[64];
@@ -166,6 +271,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         } else if (wParam == 'R' && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) {
             ct2_nes_reset(&g_nes);
             update_title(hwnd, "Reset");
+        } else if (wParam == 'O' && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) {
+            if (prompt_rom_and_patch(hwnd)) {
+                ct2_nes_destroy(&g_nes);
+                load_current_rom(hwnd, false);
+                update_title(hwnd, "ROM Reloaded");
+            }
         }
         break;
     default:
@@ -175,7 +286,6 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 }
 
 static void present_frame(HWND hwnd) {
-    PAINTSTRUCT ps;
     HDC hdc = GetDC(hwnd);
     if (!hdc) return;
     RECT rc;
@@ -187,12 +297,11 @@ static void present_frame(HWND hwnd) {
     memset(&bmi, 0, sizeof(bmi));
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = CT2_SCREEN_W;
-    bmi.bmiHeader.biHeight = -CT2_SCREEN_H; /* top-down */
+    bmi.bmiHeader.biHeight = -CT2_SCREEN_H;
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
 
-    /* Preserve 256:240 aspect ratio */
     int draw_w = cw;
     int draw_h = (cw * CT2_SCREEN_H) / CT2_SCREEN_W;
     if (draw_h > ch) {
@@ -207,55 +316,41 @@ static void present_frame(HWND hwnd) {
                   0, 0, CT2_SCREEN_W, CT2_SCREEN_H,
                   g_nes.framebuffer, &bmi, DIB_RGB_COLORS, SRCCOPY);
     ReleaseDC(hwnd, hdc);
-    (void)ps;
 }
 
 int main(int argc, char **argv) {
+    bool force_pick = false;
+    bool no_autosave = false;
+
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
             snprintf(g_rom_path, sizeof(g_rom_path), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--patch") == 0 && i + 1 < argc) {
             snprintf(g_patch_path, sizeof(g_patch_path), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--pick") == 0) {
+            force_pick = true;
+        } else if (strcmp(argv[i], "--fresh") == 0) {
+            no_autosave = true;
         } else if (argv[i][0] != '-' && g_rom_path[0] == '\0') {
             snprintf(g_rom_path, sizeof(g_rom_path), "%s", argv[i]);
         }
     }
 
-    if (g_rom_path[0] == '\0') {
-        if (!open_file_dialog(NULL, "Select Captain Tsubasa II (.nes) ROM",
-                              "NES ROMs (*.nes)\0*.nes\0All Files (*.*)\0*.*\0",
-                              g_rom_path, sizeof(g_rom_path))) {
+    if (!force_pick && g_rom_path[0] == '\0') {
+        load_config();
+    }
+
+    if (force_pick || !file_exists(g_rom_path)) {
+        if (!prompt_rom_and_patch(NULL)) {
             return 0;
         }
-        int ask = MessageBoxA(NULL,
-                              "Do you want to apply a language patch (.ips or .bps, e.g. Turkish/English)?",
-                              "CT2-Recomp — Optional Language Patch",
-                              MB_YESNO | MB_ICONQUESTION);
-        if (ask == IDYES) {
-            open_file_dialog(NULL, "Select Language Patch (.ips / .bps)",
-                             "Patch Files (*.ips;*.bps)\0*.ips;*.bps\0All Files (*.*)\0*.*\0",
-                             g_patch_path, sizeof(g_patch_path));
-        }
+    } else {
+        save_config();
     }
 
-    ct2_rom_t rom;
-    char err[256] = {0};
-    if (!ct2_ines_load_file(g_rom_path, g_patch_path[0] ? g_patch_path : NULL, &rom, err, sizeof(err))) {
-        MessageBoxA(NULL, err, "CT2-Recomp — ROM Load Error", MB_OK | MB_ICONERROR);
+    if (!load_current_rom(NULL, !no_autosave)) {
         return 1;
     }
-
-    ct2_nes_init(&g_nes);
-#ifdef CT2_USE_STATIC_RECOMP
-    ct2_nes_set_recomp(&g_nes, ct2_recomp_dispatch, CT2_RECOMP_PRG_CRC32);
-#endif
-    if (!ct2_nes_load_rom(&g_nes, &rom)) {
-        ct2_ines_free(&rom);
-        MessageBoxA(NULL, "Failed to initialize NES runtime.", "CT2-Recomp", MB_OK | MB_ICONERROR);
-        return 1;
-    }
-    ct2_ines_free(&rom);
-    ct2_nes_load_sram_file(&g_nes, g_sram_path);
 
     WNDCLASSA wc;
     memset(&wc, 0, sizeof(wc));
@@ -269,18 +364,19 @@ int main(int argc, char **argv) {
     RECT wr = {0, 0, CT2_SCREEN_W * 3, CT2_SCREEN_H * 3};
     AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
     HWND hwnd = CreateWindowA(wc.lpszClassName,
-                              "CT2-Recomp (PC) [Slot 1] — F2 Slot | F5 Save | F7 Load | LShift 3x",
+                              "CT2-Recomp",
                               WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                               CW_USEDEFAULT, CW_USEDEFAULT,
                               wr.right - wr.left, wr.bottom - wr.top,
                               NULL, NULL, wc.hInstance, NULL);
+    update_title(hwnd, file_exists(g_autosave_path) && !no_autosave ? "Resumed Auto-Save" : NULL);
 
     audio_init();
 
     LARGE_INTEGER freq, last_t, now_t;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&last_t);
-    const double frame_sec = 1.0 / 60.0988;
+    uint64_t autosave_counter = 0;
 
     MSG msg;
     while (g_running) {
@@ -291,22 +387,27 @@ int main(int argc, char **argv) {
         }
         if (!g_running) break;
 
-        ct2_nes_set_input(&g_nes, 0, poll_input());
+        ct2_nes_set_input(&g_nes, 0, poll_input(hwnd));
 
-        int steps = g_fast_forward ? 3 : 1;
-        for (int s = 0; s < steps; ++s) {
-            ct2_nes_run_frame(&g_nes);
-        }
-
-        if (!g_fast_forward) {
+        double speed = g_hold_boost ? 3.0 : k_speeds[g_speed_idx];
+        ct2_nes_run_frame(&g_nes);
+        if (speed <= 1.05) {
             audio_submit(g_nes.audio_buf, g_nes.audio_samples);
         }
         present_frame(hwnd);
 
-        /* Frame pacing (~60.0988 Hz NTSC) */
+        /* Periodic Auto-Save every ~60 seconds (3600 frames) */
+        autosave_counter++;
+        if (autosave_counter >= 3600) {
+            autosave_counter = 0;
+            ct2_nes_save_state_file(&g_nes, g_autosave_path);
+            ct2_nes_save_sram_file(&g_nes, g_sram_path);
+        }
+
+        double frame_sec = (1.0 / 60.0988) / speed;
         QueryPerformanceCounter(&now_t);
         double elapsed = (double)(now_t.QuadPart - last_t.QuadPart) / (double)freq.QuadPart;
-        if (!g_fast_forward && elapsed < frame_sec) {
+        if (elapsed < frame_sec) {
             DWORD ms = (DWORD)((frame_sec - elapsed) * 1000.0);
             if (ms > 1) Sleep(ms - 1);
             do {
@@ -317,6 +418,8 @@ int main(int argc, char **argv) {
         last_t = now_t;
     }
 
+    /* Auto-save on exit */
+    ct2_nes_save_state_file(&g_nes, g_autosave_path);
     ct2_nes_save_sram_file(&g_nes, g_sram_path);
     audio_shutdown();
     ct2_nes_destroy(&g_nes);

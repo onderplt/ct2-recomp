@@ -17,6 +17,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -40,6 +41,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         const val BTN_DOWN   = 1 shl 5
         const val BTN_LEFT   = 1 shl 6
         const val BTN_RIGHT  = 1 shl 7
+
+        private val SPEEDS = doubleArrayOf(1.0, 1.5, 2.0, 3.0)
+        private val SPEED_LABELS = arrayOf("1x", "1.5x", "2x", "3x")
     }
 
     private external fun nativeInit()
@@ -52,10 +56,18 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: SurfaceView
     private lateinit var statusText: TextView
     private lateinit var touchOverlay: FrameLayout
+    private lateinit var topBarScroll: HorizontalScrollView
     private lateinit var slotButton: Button
-    private var romBytes: ByteArray? = null
-    private var patchBytes: ByteArray? = null
+    private lateinit var speedButton: Button
+
+    private val cachedRomFile by lazy { File(filesDir, "cached.nes") }
+    private val cachedPatchFile by lazy { File(filesDir, "cached.patch") }
+    private val autoSaveFile by lazy { File(filesDir, "autosave.state") }
+    private val prefs by lazy { getSharedPreferences("ct2_prefs", MODE_PRIVATE) }
+
     private var activeSlot = 1
+    private val speedIdx = AtomicInteger(0)
+    private val holdBoost = AtomicBoolean(false)
 
     private val running = AtomicBoolean(false)
     private val romReady = AtomicBoolean(false)
@@ -67,15 +79,25 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private val pickRom = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            romBytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            statusText.text = "ROM ready (${(romBytes?.size ?: 0) / 1024} KB). Optional: Patch (.ips/.bps) or Launch."
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes != null && bytes.isNotEmpty()) {
+                cachedRomFile.writeBytes(bytes)
+                Toast.makeText(this, "ROM saved (${bytes.size / 1024} KB)", Toast.LENGTH_SHORT).show()
+                startFromCached(resumeAutoSave = false)
+            }
         }
     }
 
     private val pickPatch = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            patchBytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            statusText.text = "Patch ready (${(patchBytes?.size ?: 0) / 1024} KB). Tap Launch."
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes != null && bytes.isNotEmpty()) {
+                cachedPatchFile.writeBytes(bytes)
+                Toast.makeText(this, "Patch saved (${bytes.size / 1024} KB)", Toast.LENGTH_SHORT).show()
+                if (cachedRomFile.exists()) {
+                    startFromCached(resumeAutoSave = false)
+                }
+            }
         }
     }
 
@@ -120,7 +142,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun buildTouchOverlay(): FrameLayout {
         val overlay = FrameLayout(this)
 
-        // Left: D-Pad (3x3 grid via LinearLayouts)
         val dpad = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -152,7 +173,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             Gravity.BOTTOM or Gravity.START
         ).apply { setMargins(dp(20), 0, 0, dp(20)) })
 
-        // Right: B and A buttons
         val abBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -166,7 +186,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             Gravity.BOTTOM or Gravity.END
         ).apply { setMargins(0, 0, dp(24), dp(36)) })
 
-        // Bottom-Center: Select & Start
         val sysBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -186,6 +205,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         nativeInit()
+        activeSlot = prefs.getInt("slot", 1).coerceIn(1, 5)
+        val showTouch = prefs.getBoolean("show_touch", true)
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
@@ -197,7 +218,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             Gravity.CENTER
         ))
 
-        touchOverlay = buildTouchOverlay()
+        touchOverlay = buildTouchOverlay().apply {
+            visibility = if (showTouch) View.VISIBLE else View.GONE
+        }
         root.addView(touchOverlay, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -206,7 +229,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0x99000000.toInt())
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(6), dp(4), dp(6), dp(4))
         }
 
         val btnRom = Button(this).apply {
@@ -217,14 +240,15 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             text = "Patch"
             setOnClickListener { pickPatch.launch(arrayOf("*/*")) }
         }
-        val btnLaunch = Button(this).apply {
-            text = "Play"
-            setOnClickListener { launchGame() }
+        speedButton = Button(this).apply {
+            text = SPEED_LABELS[speedIdx.get()]
+            setOnClickListener { cycleSpeed() }
         }
         slotButton = Button(this).apply {
-            text = "Slot 1"
+            text = "Slot $activeSlot"
             setOnClickListener {
                 activeSlot = (activeSlot % 5) + 1
+                prefs.edit().putInt("slot", activeSlot).apply()
                 text = "Slot $activeSlot"
             }
         }
@@ -247,48 +271,83 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val btnTouch = Button(this).apply {
             text = "Touch"
             setOnClickListener {
-                touchOverlay.visibility = if (touchOverlay.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                val nowVisible = touchOverlay.visibility != View.VISIBLE
+                touchOverlay.visibility = if (nowVisible) View.VISIBLE else View.GONE
+                prefs.edit().putBoolean("show_touch", nowVisible).apply()
+            }
+        }
+        val btnReset = Button(this).apply {
+            text = "Reset"
+            setOnClickListener {
+                if (cachedRomFile.exists()) startFromCached(resumeAutoSave = false)
             }
         }
 
         statusText = TextView(this).apply {
-            text = "Pick .nes ROM (+ optional .ips/.bps)"
+            text = "Tap ROM once to select .nes (+ optional Patch)"
             setTextColor(Color.WHITE)
-            setPadding(dp(8), 0, 0, 0)
+            setPadding(dp(8), 0, dp(8), 0)
         }
 
         bar.addView(btnRom)
         bar.addView(btnPatch)
-        bar.addView(btnLaunch)
+        bar.addView(speedButton)
         bar.addView(slotButton)
         bar.addView(btnSave)
         bar.addView(btnLoad)
         bar.addView(btnTouch)
+        bar.addView(btnReset)
         bar.addView(statusText)
 
-        root.addView(bar, FrameLayout.LayoutParams(
+        topBarScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(bar)
+        }
+        root.addView(topBarScroll, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP
         ))
 
         setContentView(root)
+
+        // Auto-load previously selected ROM (+ optional Patch) and resume Auto-Save!
+        if (cachedRomFile.exists()) {
+            startFromCached(resumeAutoSave = true)
+        }
     }
 
-    private fun launchGame() {
-        val rom = romBytes
-        if (rom == null) {
-            Toast.makeText(this, "Please select a .nes ROM first", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val err = nativeLoadRom(rom, patchBytes)
+    private fun cycleSpeed() {
+        val next = (speedIdx.get() + 1) % SPEEDS.size
+        speedIdx.set(next)
+        runOnUiThread { speedButton.text = SPEED_LABELS[next] }
+    }
+
+    private fun startFromCached(resumeAutoSave: Boolean) {
+        if (!cachedRomFile.exists()) return
+        val rom = cachedRomFile.readBytes()
+        val patch = if (cachedPatchFile.exists()) cachedPatchFile.readBytes() else null
+        val err = nativeLoadRom(rom, patch)
         if (err != null) {
             Toast.makeText(this, "Error: $err", Toast.LENGTH_LONG).show()
             return
         }
+        if (resumeAutoSave && autoSaveFile.exists()) {
+            nativeLoadState(autoSaveFile.absolutePath)
+        }
         romReady.set(true)
         statusText.visibility = View.GONE
-        Toast.makeText(this, "CT2-Recomp Running (Gamepad & Touch Ready)", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun saveAutoState() {
+        if (romReady.get()) {
+            nativeSaveState(autoSaveFile.absolutePath)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        saveAutoState()
     }
 
     private fun syncInput() {
@@ -308,6 +367,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_L1 && event.repeatCount == 0) {
+            cycleSpeed()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_R1) {
+            holdBoost.set(true)
+            return true
+        }
         val mask = mapKeyCode(keyCode)
         if (mask != 0) {
             keyButtons.set(keyButtons.get() or mask)
@@ -318,6 +385,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_R1) {
+            holdBoost.set(false)
+            return true
+        }
         val mask = mapKeyCode(keyCode)
         if (mask != 0) {
             keyButtons.set(keyButtons.get() and mask.inv())
@@ -371,13 +442,20 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         running.set(true)
         renderThread = Thread {
             val pcm = ShortArray(2048)
-            val frameNs = 16_639_267L // ~60.0988 Hz NTSC
+            var frameCounter = 0
             while (running.get()) {
                 val t0 = System.nanoTime()
+                val curSpeed = if (holdBoost.get()) 3.0 else SPEEDS[speedIdx.get()]
+                val frameNs = (16_639_267.0 / curSpeed).toLong()
                 if (romReady.get()) {
                     val n = nativeRunFrame(holder.surface, pcm)
-                    if (n > 0) {
+                    if (n > 0 && curSpeed <= 1.05) {
                         audioTrack?.write(pcm, 0, n)
+                    }
+                    frameCounter++
+                    if (frameCounter >= 3600) {
+                        frameCounter = 0
+                        saveAutoState()
                     }
                 }
                 val dt = System.nanoTime() - t0
@@ -390,6 +468,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        saveAutoState()
         running.set(false)
         renderThread?.join(500)
         renderThread = null

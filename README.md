@@ -35,13 +35,17 @@ cmake --build build --config Release
 
 ## Controls (PC)
 - **D-Pad:** Arrow Keys or WASD
-- **A Button:** Z / J / Enter
+- **A Button:** Z / J
 - **B Button:** X / K
 - **Start:** Enter / Space
 - **Select:** Right Shift / Tab
-- **Quick Save / Load:** F5 / F7
-- **Fast Forward (2x–4x):** Hold LShift / F1
-- **Gamepad:** XInput / DirectInput / SDL2 controllers supported automatically
+- **Save Slots (1–5):** `F2` cycle slot, `F5` Save, `F7` Load *(plus automatic Auto-Save on exit & every 60s!)*
+- **Animation / Game Speed:** `F3` (or Gamepad `LB`) cycles `1x / 1.5x / 2x / 3x`; hold `LShift` / `F1` / `RB` for instant 3x boost
+- **Change ROM / Patch:** `Ctrl+O` *(saved once in `ct2_config.ini`, never asks again on next launch)*
+- **Reset:** `Ctrl+R`
+- **Gamepad:** XInput controllers supported automatically
 
-## Android Build
-Open `android/` in Android Studio (or run `./gradlew assembleDebug` with Android SDK + NDK installed). On first launch, tap **Select .nes ROM** and optionally **Select .ips/.bps Patch**.
+## Android Build & Controls
+Open `android/` in Android Studio (or download the APK from GitHub Actions).
+- Select your `.nes` ROM (+ optional `.ips`/`.bps` patch) **once** — it is cached inside the app and launches automatically next time, resuming your **Auto-Save**.
+- Supports **GameSir G8 / HID Gamepads** (`L1` cycles `1x/1.5x/2x/3x` speed, `R1` hold 3x boost) and a toggleable **Touch** overlay, plus **5 Save Slots**.
