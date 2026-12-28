@@ -52,6 +52,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private external fun nativeInit()
     private external fun nativeSetVideoOptions(filterMode: Int, paletteMode: Int, cropOverscan: Boolean)
+    private external fun nativeSetHudEnabled(enabled: Boolean)
+    private external fun nativeLoadRosterJson(jsonBytes: ByteArray?): String?
+    private external fun nativeToggleReplay(): Boolean
     private external fun nativeLoadRom(romBytes: ByteArray, patchBytes: ByteArray?): String?
     private external fun nativeSetInput(buttons: Int)
     private external fun nativeRunFrame(surface: android.view.Surface?, steps: Int, audioOut: ShortArray): Int
@@ -74,10 +77,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var btnDrawerFilter: Button
     private lateinit var btnDrawerPalette: Button
     private lateinit var btnDrawerAspect: Button
+    private lateinit var btnDrawerHud: Button
     private lateinit var btnDrawerTouch: Button
 
     private val cachedRomFile by lazy { File(filesDir, "cached.nes") }
     private val cachedPatchFile by lazy { File(filesDir, "cached.patch") }
+    private val cachedRosterFile by lazy { File(filesDir, "cached_roster.json") }
     private val autoSaveFile by lazy { File(filesDir, "autosave.state") }
     private val prefs by lazy { getSharedPreferences("ct2_prefs", MODE_PRIVATE) }
 
@@ -86,6 +91,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var paletteMode = 0
     private var wideAspect = false
     private var showTouch = true
+    private var hudEnabled = false
 
     private val speedIdx = AtomicInteger(0)
     private val holdBoost = AtomicBoolean(false)
@@ -117,6 +123,22 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 cachedPatchFile.writeBytes(bytes)
                 Toast.makeText(this, "Patch saved (${bytes.size / 1024} KB)", Toast.LENGTH_SHORT).show()
                 refreshLauncherUi()
+            }
+        }
+    }
+
+    private val pickRoster = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes != null && bytes.isNotEmpty()) {
+                val err = nativeLoadRosterJson(bytes)
+                if (err != null) {
+                    Toast.makeText(this, "Roster error: $err", Toast.LENGTH_LONG).show()
+                } else {
+                    cachedRosterFile.writeBytes(bytes)
+                    Toast.makeText(this, "Roster JSON loaded", Toast.LENGTH_SHORT).show()
+                    refreshLauncherUi()
+                }
             }
         }
     }
@@ -398,10 +420,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val btnPickPatch = makeStyledButton("🌐 Patch (.ips/.bps)") {
             pickPatch.launch(arrayOf("*/*"))
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(6), 0, 0, 0) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
+        }
+        val btnPickRoster = makeStyledButton("📋 Roster (.json)") {
+            pickRoster.launch(arrayOf("*/*"))
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(4), 0, 0, 0) }
         }
         fileRow.addView(btnPickRom)
         fileRow.addView(btnPickPatch)
+        fileRow.addView(btnPickRoster)
         card.addView(fileRow)
 
         btnClearPatch = makeStyledButton(
@@ -555,9 +583,32 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             btnDrawerAspect.text = "Aspect Ratio: ${if (wideAspect) "Wide" else "4:3"}"
             applySurfaceAspect()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                setMargins(0, 0, 0, dp(6))
+            }
         }
         inner.addView(btnDrawerAspect)
+
+        btnDrawerHud = makeStyledButton("Tactical HUD: ${if (hudEnabled) "On" else "Off"}") {
+            hudEnabled = !hudEnabled
+            prefs.edit().putBoolean("hud", hudEnabled).apply()
+            nativeSetHudEnabled(hudEnabled)
+            btnDrawerHud.text = "Tactical HUD: ${if (hudEnabled) "On" else "Off"}"
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                setMargins(0, 0, 0, dp(6))
+            }
+        }
+        inner.addView(btnDrawerHud)
+
+        val btnReplay = makeStyledButton("🎬 Instant Goal Replay (10s)", bgColor = 0xFF78350F.toInt(), strokeColor = 0xFFF59E0B.toInt()) {
+            val started = nativeToggleReplay()
+            Toast.makeText(this, if (started) "Playing 10s Replay..." else "Replay stopped / not ready", Toast.LENGTH_SHORT).show()
+            closeDrawer()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
+        }
+        inner.addView(btnReplay)
 
         // --- CONTROLS ---
         inner.addView(makeSectionHeader("CONTROLS"))
@@ -634,11 +685,15 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun refreshLauncherUi() {
         val hasRom = cachedRomFile.exists()
         val hasPatch = cachedPatchFile.exists()
+        val hasRoster = cachedRosterFile.exists()
         val hasAuto = autoSaveFile.exists()
 
         launcherStatus.text = when {
-            hasRom && hasPatch -> "✓ ROM Ready (${cachedRomFile.length() / 1024} KB)  •  Patch: Active"
-            hasRom -> "✓ ROM Ready (${cachedRomFile.length() / 1024} KB)  •  Patch: None"
+            hasRom -> buildString {
+                append("✓ ROM (${cachedRomFile.length() / 1024} KB)")
+                append(if (hasPatch) " • Patch: On" else " • Patch: Off")
+                if (hasRoster) append(" • Roster: On")
+            }
             else -> "Select your .nes ROM to get started"
         }
 
@@ -658,8 +713,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         paletteMode = prefs.getInt("palette", 0).coerceIn(0, 2)
         wideAspect  = prefs.getBoolean("wide", false)
         showTouch   = prefs.getBoolean("show_touch", true)
+        hudEnabled  = prefs.getBoolean("hud", false)
 
         nativeSetVideoOptions(filterMode, paletteMode, true)
+        nativeSetHudEnabled(hudEnabled)
+        if (cachedRosterFile.exists()) {
+            nativeLoadRosterJson(cachedRosterFile.readBytes())
+        }
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 

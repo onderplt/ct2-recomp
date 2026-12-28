@@ -1,5 +1,7 @@
 #include "ines.h"
 #include "patcher.h"
+#include "ct2_mod.h"
+#include "ct2_replay.h"
 #include "nes_runtime.h"
 
 #include <stdio.h>
@@ -65,9 +67,30 @@ static void test_mmc3_runtime_smoke(void) {
     ct2_nes_t nes;
     ct2_nes_init(&nes);
     EXPECT(ct2_nes_load_rom(&nes, &rom), "NES runtime loads synthetic MMC3 ROM");
+
+    /* Test JSON Roster/Mod loader + RAM override */
+    const char *sample_json =
+        "{\"name\":\"Test Roster\",\"players\":[{\"id\":1,\"name\":\"Tsubasa\",\"guts\":999,\"shot\":45}],"
+        "\"ram_overrides\":[{\"addr\":\"0x0010\",\"value\":77,\"freeze\":true}]}";
+    ct2_mod_t mod;
+    bool mok = ct2_mod_load_json(sample_json, strlen(sample_json), &mod, err, sizeof(err));
+    EXPECT(mok && mod.loaded && mod.player_count == 1 && mod.ram_patch_count == 1,
+           "JSON roster/mod parser loads players and RAM overrides");
+    ct2_mod_tick_ram(&mod, &nes);
+    EXPECT(nes.ram[0x10] == 77, "Roster RAM override applies cleanly");
+
+    /* Test Instant Replay record & start */
+    ct2_replay_t rp;
+    ct2_replay_init(&rp);
+    ct2_replay_record(&rp, &nes, CT2_BTN_A);
     ct2_nes_run_frame(&nes);
     EXPECT(nes.ram[0x00] == 0x42 && nes.frame_count == 1 && nes.audio_samples > 0,
            "6502 CPU + PPU + APU execute a full frame cleanly");
+    EXPECT(ct2_replay_start(&rp, &nes) && rp.replaying, "Instant Goal Replay starts cleanly");
+    uint8_t r_in = 0;
+    EXPECT(ct2_replay_step_input(&rp, &nes, &r_in) && r_in == CT2_BTN_A, "Replay feeds recorded input");
+    ct2_replay_stop(&rp, &nes);
+    EXPECT(!rp.replaying, "Instant Goal Replay stops and restores live state");
 
     ct2_nes_destroy(&nes);
     ct2_ines_free(&rom);
