@@ -5,6 +5,7 @@
 #include <xinput.h>
 
 #include "ines.h"
+#include "video_enhance.h"
 #include "nes_runtime.h"
 
 #ifdef CT2_USE_STATIC_RECOMP
@@ -24,8 +25,13 @@ static ct2_nes_t g_nes;
 static bool g_running = true;
 static bool g_hold_boost = false;
 static int  g_speed_idx = 0; /* 0=1x, 1=1.5x, 2=2x, 3=3x */
-static const double k_speeds[4] = { 1.0, 1.5, 2.0, 3.0 };
-static const char  *k_speed_labels[4] = { "1x", "1.5x", "2x", "3x" };
+static const char  *k_speed_labels[4]  = { "1x", "1.5x", "2x", "3x" };
+static ct2_video_filter_t g_filter     = CT2_FILTER_SCALE2X;
+static ct2_palette_mode_t g_palette    = CT2_PALETTE_VIBRANT;
+static bool g_crop_overscan            = true;
+static const char  *k_filter_labels[3] = { "Sharp", "HD 2x", "CRT" };
+static const char  *k_pal_labels[3]    = { "Vibrant", "Classic", "Warm" };
+static uint32_t g_upscaled_fb[CT2_SCREEN_W * 2 * CT2_SCREEN_H * 2];
 
 static char g_rom_path[MAX_PATH] = {0};
 static char g_patch_path[MAX_PATH] = {0};
@@ -84,11 +90,11 @@ static void update_title(HWND hwnd, const char *status) {
     if (!hwnd) return;
     char title[256];
     if (status && status[0]) {
-        snprintf(title, sizeof(title), "CT2-Recomp [Slot %d | %s] — %s",
-                 g_save_slot, k_speed_labels[g_speed_idx], status);
+        snprintf(title, sizeof(title), "CT2-Recomp [Slot %d | %s | %s | %s] — %s",
+                 g_save_slot, k_speed_labels[g_speed_idx], k_filter_labels[g_filter], k_pal_labels[g_palette], status);
     } else {
-        snprintf(title, sizeof(title), "CT2-Recomp [Slot %d | %s] — F2 Slot | F3 Speed | F5 Save | F7 Load | Ctrl+O ROM",
-                 g_save_slot, k_speed_labels[g_speed_idx]);
+        snprintf(title, sizeof(title), "CT2-Recomp [Slot %d | %s | %s | %s] — F2 Slot | F3 Speed | F4 HD | F6 Pal | F5/F7 Save/Load",
+                 g_save_slot, k_speed_labels[g_speed_idx], k_filter_labels[g_filter], k_pal_labels[g_palette]);
     }
     SetWindowTextA(hwnd, title);
 }
@@ -193,6 +199,7 @@ static bool load_current_rom(HWND owner, bool load_autosave) {
         return false;
     }
     ct2_ines_free(&rom);
+    ct2_nes_set_palette(&g_nes, g_palette);
     ct2_nes_load_sram_file(&g_nes, g_sram_path);
     if (load_autosave && file_exists(g_autosave_path)) {
         ct2_nes_load_state_file(&g_nes, g_autosave_path);
@@ -256,6 +263,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         } else if (wParam == VK_F3) {
             g_speed_idx = (g_speed_idx + 1) % 4;
             update_title(hwnd, NULL);
+        } else if (wParam == VK_F4) {
+            g_filter = (ct2_video_filter_t)((g_filter + 1) % 3);
+            update_title(hwnd, NULL);
+        } else if (wParam == VK_F6) {
+            g_palette = (ct2_palette_mode_t)((g_palette + 1) % 3);
+            ct2_nes_set_palette(&g_nes, g_palette);
+            update_title(hwnd, NULL);
         } else if (wParam == VK_F5) {
             char spath[64];
             get_slot_path(g_save_slot, spath, sizeof(spath));
@@ -293,28 +307,36 @@ static void present_frame(HWND hwnd) {
     int cw = rc.right - rc.left;
     int ch = rc.bottom - rc.top;
 
+    int crop_y = g_crop_overscan ? 8 : 0;
+    int src_h  = g_crop_overscan ? (CT2_SCREEN_H - 16) : CT2_SCREEN_H;
+    int out_w  = CT2_SCREEN_W * 2;
+    int out_h  = src_h * 2;
+
+    ct2_video_upscale_2x(&g_nes.framebuffer[crop_y * CT2_SCREEN_W], CT2_SCREEN_W, src_h,
+                         g_upscaled_fb, out_w, g_filter, false);
+
     BITMAPINFO bmi;
     memset(&bmi, 0, sizeof(bmi));
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = CT2_SCREEN_W;
-    bmi.bmiHeader.biHeight = -CT2_SCREEN_H;
+    bmi.bmiHeader.biWidth = out_w;
+    bmi.bmiHeader.biHeight = -out_h;
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
 
     int draw_w = cw;
-    int draw_h = (cw * CT2_SCREEN_H) / CT2_SCREEN_W;
+    int draw_h = (cw * 3) / 4;
     if (draw_h > ch) {
         draw_h = ch;
-        draw_w = (ch * CT2_SCREEN_W) / CT2_SCREEN_H;
+        draw_w = (ch * 4) / 3;
     }
     int ox = (cw - draw_w) / 2;
     int oy = (ch - draw_h) / 2;
 
     SetStretchBltMode(hdc, COLORONCOLOR);
     StretchDIBits(hdc, ox, oy, draw_w, draw_h,
-                  0, 0, CT2_SCREEN_W, CT2_SCREEN_H,
-                  g_nes.framebuffer, &bmi, DIB_RGB_COLORS, SRCCOPY);
+                  0, 0, out_w, out_h,
+                  g_upscaled_fb, &bmi, DIB_RGB_COLORS, SRCCOPY);
     ReleaseDC(hwnd, hdc);
 }
 
@@ -377,6 +399,9 @@ int main(int argc, char **argv) {
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&last_t);
     uint64_t autosave_counter = 0;
+    int half_tick = 0;
+    int16_t pcm_out[CT2_AUDIO_BUF_CAP];
+    const double frame_sec = 1.0 / 60.0988;
 
     MSG msg;
     while (g_running) {
@@ -389,22 +414,27 @@ int main(int argc, char **argv) {
 
         ct2_nes_set_input(&g_nes, 0, poll_input(hwnd));
 
-        double speed = g_hold_boost ? 3.0 : k_speeds[g_speed_idx];
-        ct2_nes_run_frame(&g_nes);
-        if (speed <= 1.05) {
-            audio_submit(g_nes.audio_buf, g_nes.audio_samples);
+        int steps = 1;
+        if (g_hold_boost || g_speed_idx == 3) {
+            steps = 3;
+        } else if (g_speed_idx == 2) {
+            steps = 2;
+        } else if (g_speed_idx == 1) {
+            half_tick = 1 - half_tick;
+            steps = 1 + half_tick;
         }
+
+        size_t n = ct2_nes_run_frames_audio(&g_nes, steps, pcm_out, CT2_AUDIO_BUF_CAP);
+        audio_submit(pcm_out, n);
         present_frame(hwnd);
 
-        /* Periodic Auto-Save every ~60 seconds (3600 frames) */
-        autosave_counter++;
+        autosave_counter += (uint64_t)steps;
         if (autosave_counter >= 3600) {
             autosave_counter = 0;
             ct2_nes_save_state_file(&g_nes, g_autosave_path);
             ct2_nes_save_sram_file(&g_nes, g_sram_path);
         }
 
-        double frame_sec = (1.0 / 60.0988) / speed;
         QueryPerformanceCounter(&now_t);
         double elapsed = (double)(now_t.QuadPart - last_t.QuadPart) / (double)freq.QuadPart;
         if (elapsed < frame_sec) {

@@ -42,14 +42,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         const val BTN_LEFT   = 1 shl 6
         const val BTN_RIGHT  = 1 shl 7
 
-        private val SPEEDS = doubleArrayOf(1.0, 1.5, 2.0, 3.0)
-        private val SPEED_LABELS = arrayOf("1x", "1.5x", "2x", "3x")
+        private val SPEED_LABELS  = arrayOf("1x", "1.5x", "2x", "3x")
+        private val FILTER_LABELS = arrayOf("Sharp", "HD 2x", "CRT")
+        private val PAL_LABELS    = arrayOf("Vibrant", "Classic", "Warm")
     }
 
     private external fun nativeInit()
+    private external fun nativeSetVideoOptions(filterMode: Int, paletteMode: Int, cropOverscan: Boolean)
     private external fun nativeLoadRom(romBytes: ByteArray, patchBytes: ByteArray?): String?
     private external fun nativeSetInput(buttons: Int)
-    private external fun nativeRunFrame(surface: android.view.Surface?, audioOut: ShortArray): Int
+    private external fun nativeRunFrame(surface: android.view.Surface?, steps: Int, audioOut: ShortArray): Int
     private external fun nativeSaveState(path: String): Boolean
     private external fun nativeLoadState(path: String): Boolean
 
@@ -59,6 +61,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var topBarScroll: HorizontalScrollView
     private lateinit var slotButton: Button
     private lateinit var speedButton: Button
+    private lateinit var filterButton: Button
+    private lateinit var paletteButton: Button
+    private lateinit var aspectButton: Button
 
     private val cachedRomFile by lazy { File(filesDir, "cached.nes") }
     private val cachedPatchFile by lazy { File(filesDir, "cached.patch") }
@@ -66,6 +71,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private val prefs by lazy { getSharedPreferences("ct2_prefs", MODE_PRIVATE) }
 
     private var activeSlot = 1
+    private var filterMode = 1  // 1 = Scale2x HD default
+    private var paletteMode = 0 // 0 = Vibrant Anime default
+    private var wideAspect = false
+
     private val speedIdx = AtomicInteger(0)
     private val holdBoost = AtomicBoolean(false)
 
@@ -102,6 +111,23 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun applySurfaceAspect() {
+        val dm = resources.displayMetrics
+        val lp = if (wideAspect) {
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            )
+        } else {
+            // Crisp 4:3 centered viewport (eliminates stretched wide pixels)
+            val h = dm.heightPixels
+            val w = minOf(dm.widthPixels, (h * 4) / 3)
+            FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+        }
+        surfaceView.layoutParams = lp
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun makeTouchButton(label: String, mask: Int, wDp: Int, hDp: Int, circle: Boolean = false): Button {
@@ -205,18 +231,20 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         nativeInit()
-        activeSlot = prefs.getInt("slot", 1).coerceIn(1, 5)
+        activeSlot  = prefs.getInt("slot", 1).coerceIn(1, 5)
+        filterMode  = prefs.getInt("filter", 1).coerceIn(0, 2)
+        paletteMode = prefs.getInt("palette", 0).coerceIn(0, 2)
+        wideAspect  = prefs.getBoolean("wide", false)
         val showTouch = prefs.getBoolean("show_touch", true)
+
+        nativeSetVideoOptions(filterMode, paletteMode, true)
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
         surfaceView = SurfaceView(this)
         surfaceView.holder.addCallback(this)
-        root.addView(surfaceView, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            Gravity.CENTER
-        ))
+        root.addView(surfaceView)
+        applySurfaceAspect()
 
         touchOverlay = buildTouchOverlay().apply {
             visibility = if (showTouch) View.VISIBLE else View.GONE
@@ -243,6 +271,33 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         speedButton = Button(this).apply {
             text = SPEED_LABELS[speedIdx.get()]
             setOnClickListener { cycleSpeed() }
+        }
+        filterButton = Button(this).apply {
+            text = FILTER_LABELS[filterMode]
+            setOnClickListener {
+                filterMode = (filterMode + 1) % FILTER_LABELS.size
+                prefs.edit().putInt("filter", filterMode).apply()
+                text = FILTER_LABELS[filterMode]
+                nativeSetVideoOptions(filterMode, paletteMode, true)
+            }
+        }
+        paletteButton = Button(this).apply {
+            text = PAL_LABELS[paletteMode]
+            setOnClickListener {
+                paletteMode = (paletteMode + 1) % PAL_LABELS.size
+                prefs.edit().putInt("palette", paletteMode).apply()
+                text = PAL_LABELS[paletteMode]
+                nativeSetVideoOptions(filterMode, paletteMode, true)
+            }
+        }
+        aspectButton = Button(this).apply {
+            text = if (wideAspect) "Wide" else "4:3"
+            setOnClickListener {
+                wideAspect = !wideAspect
+                prefs.edit().putBoolean("wide", wideAspect).apply()
+                text = if (wideAspect) "Wide" else "4:3"
+                applySurfaceAspect()
+            }
         }
         slotButton = Button(this).apply {
             text = "Slot $activeSlot"
@@ -292,6 +347,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         bar.addView(btnRom)
         bar.addView(btnPatch)
         bar.addView(speedButton)
+        bar.addView(filterButton)
+        bar.addView(paletteButton)
+        bar.addView(aspectButton)
         bar.addView(slotButton)
         bar.addView(btnSave)
         bar.addView(btnLoad)
@@ -311,14 +369,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         setContentView(root)
 
-        // Auto-load previously selected ROM (+ optional Patch) and resume Auto-Save!
         if (cachedRomFile.exists()) {
             startFromCached(resumeAutoSave = true)
         }
     }
 
     private fun cycleSpeed() {
-        val next = (speedIdx.get() + 1) % SPEEDS.size
+        val next = (speedIdx.get() + 1) % SPEED_LABELS.size
         speedIdx.set(next)
         runOnUiThread { speedButton.text = SPEED_LABELS[next] }
     }
@@ -442,17 +499,24 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         running.set(true)
         renderThread = Thread {
             val pcm = ShortArray(2048)
+            val frameNs = 16_639_267L // 1 display VSync (~60.0988 Hz)
             var frameCounter = 0
+            var halfTick = 0
             while (running.get()) {
                 val t0 = System.nanoTime()
-                val curSpeed = if (holdBoost.get()) 3.0 else SPEEDS[speedIdx.get()]
-                val frameNs = (16_639_267.0 / curSpeed).toLong()
+                val steps = when {
+                    holdBoost.get() -> 3
+                    speedIdx.get() == 1 -> { halfTick = 1 - halfTick; 1 + halfTick } // 1.5x (1,2,1,2...)
+                    speedIdx.get() == 2 -> 2
+                    speedIdx.get() == 3 -> 3
+                    else -> 1
+                }
                 if (romReady.get()) {
-                    val n = nativeRunFrame(holder.surface, pcm)
-                    if (n > 0 && curSpeed <= 1.05) {
-                        audioTrack?.write(pcm, 0, n)
+                    val n = nativeRunFrame(holder.surface, steps, pcm)
+                    if (n > 0) {
+                        audioTrack?.write(pcm, 0, n, AudioTrack.WRITE_NON_BLOCKING)
                     }
-                    frameCounter++
+                    frameCounter += steps
                     if (frameCounter >= 3600) {
                         frameCounter = 0
                         saveAutoState()

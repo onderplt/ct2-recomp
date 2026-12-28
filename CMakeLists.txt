@@ -9,6 +9,7 @@ option(CT2_USE_STATIC_RECOMP "Link statically recompiled generated/recomp_prg.c"
 set(CT2_CORE_SOURCES
     src/core/ines.c
     src/core/patcher.c
+    src/core/video_enhance.c
     src/core/nes_runtime.c
 )
 

@@ -5,6 +5,7 @@
 
 #include "ines.h"
 #include "patcher.h"
+#include "video_enhance.h"
 #include "nes_runtime.h"
 
 #include <stdlib.h>
@@ -16,13 +17,29 @@
 
 static ct2_nes_t g_nes;
 static bool g_initialized = false;
+static ct2_video_filter_t g_filter = CT2_FILTER_SCALE2X;
+static ct2_palette_mode_t g_palette = CT2_PALETTE_VIBRANT;
+static bool g_crop_overscan = true; /* Crop top 8 & bottom 8 scanlines (hides CT2 bottom scroll garbage) */
 
 JNIEXPORT void JNICALL
 Java_com_ct2recomp_app_MainActivity_nativeInit(JNIEnv *env, jobject thiz) {
     (void)env; (void)thiz;
     if (!g_initialized) {
         ct2_nes_init(&g_nes);
+        ct2_nes_set_palette(&g_nes, g_palette);
         g_initialized = true;
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_ct2recomp_app_MainActivity_nativeSetVideoOptions(
+        JNIEnv *env, jobject thiz, jint filterMode, jint paletteMode, jboolean cropOverscan) {
+    (void)env; (void)thiz;
+    g_filter = (ct2_video_filter_t)(filterMode % 3);
+    g_palette = (ct2_palette_mode_t)(paletteMode % 3);
+    g_crop_overscan = (cropOverscan != JNI_FALSE);
+    if (g_initialized) {
+        ct2_nes_set_palette(&g_nes, g_palette);
     }
 }
 
@@ -86,10 +103,11 @@ Java_com_ct2recomp_app_MainActivity_nativeLoadRom(
     if (!loaded) {
         return (*env)->NewStringUTF(env, "Failed to initialize NES runtime");
     }
+    ct2_nes_set_palette(&g_nes, g_palette);
 
     LOGI("ROM loaded successfully (mapper=%u, prg=%zuKB, chr=%zuKB)",
          g_nes.rom.mapper, g_nes.rom.prg_size / 1024u, g_nes.rom.chr_size / 1024u);
-    return NULL; /* NULL = success */
+    return NULL;
 }
 
 JNIEXPORT void JNICALL
@@ -100,31 +118,30 @@ Java_com_ct2recomp_app_MainActivity_nativeSetInput(JNIEnv *env, jobject thiz, ji
 
 JNIEXPORT jint JNICALL
 Java_com_ct2recomp_app_MainActivity_nativeRunFrame(
-        JNIEnv *env, jobject thiz, jobject surface, jshortArray audioOut) {
+        JNIEnv *env, jobject thiz, jobject surface, jint steps, jshortArray audioOut) {
     (void)thiz;
     if (!g_initialized || !g_nes.rom_loaded) return 0;
+    if (steps < 1) steps = 1;
+    if (steps > 4) steps = 4;
 
-    ct2_nes_run_frame(&g_nes);
+    int16_t pcm[CT2_AUDIO_BUF_CAP];
+    size_t n = ct2_nes_run_frames_audio(&g_nes, (int)steps, pcm, CT2_AUDIO_BUF_CAP);
 
     if (surface != NULL) {
         ANativeWindow *win = ANativeWindow_fromSurface(env, surface);
         if (win) {
-            ANativeWindow_setBuffersGeometry(win, CT2_SCREEN_W, CT2_SCREEN_H, WINDOW_FORMAT_RGBA_8888);
+            int crop_y = g_crop_overscan ? 8 : 0;
+            int src_h  = g_crop_overscan ? (CT2_SCREEN_H - 16) : CT2_SCREEN_H; /* 224 or 240 */
+            int out_w  = CT2_SCREEN_W * 2; /* 512 */
+            int out_h  = src_h * 2;        /* 448 or 480 */
+
+            ANativeWindow_setBuffersGeometry(win, out_w, out_h, WINDOW_FORMAT_RGBA_8888);
             ANativeWindow_Buffer buf;
             if (ANativeWindow_lock(win, &buf, NULL) == 0) {
-                uint32_t *dst = (uint32_t *)buf.bits;
-                for (int y = 0; y < CT2_SCREEN_H; ++y) {
-                    const uint32_t *src_row = &g_nes.framebuffer[y * CT2_SCREEN_W];
-                    uint32_t *dst_row = &dst[y * buf.stride];
-                    for (int x = 0; x < CT2_SCREEN_W; ++x) {
-                        /* Convert 0xFFRRGGBB -> ABGR8888 (little-endian RGBA_8888) */
-                        uint32_t c = src_row[x];
-                        uint32_t r = (c >> 16) & 0xFFu;
-                        uint32_t g = (c >> 8) & 0xFFu;
-                        uint32_t b = c & 0xFFu;
-                        dst_row[x] = 0xFF000000u | (b << 16) | (g << 8) | r;
-                    }
-                }
+                const uint32_t *src = &g_nes.framebuffer[crop_y * CT2_SCREEN_W];
+                ct2_video_upscale_2x(src, CT2_SCREEN_W, src_h,
+                                     (uint32_t *)buf.bits, buf.stride,
+                                     g_filter, true);
                 ANativeWindow_unlockAndPost(win);
             }
             ANativeWindow_release(win);
@@ -132,10 +149,10 @@ Java_com_ct2recomp_app_MainActivity_nativeRunFrame(
     }
 
     jsize max_samples = audioOut ? (*env)->GetArrayLength(env, audioOut) : 0;
-    jsize count = (jsize)g_nes.audio_samples;
+    jsize count = (jsize)n;
     if (count > max_samples) count = max_samples;
     if (audioOut && count > 0) {
-        (*env)->SetShortArrayRegion(env, audioOut, 0, count, (const jshort *)g_nes.audio_buf);
+        (*env)->SetShortArrayRegion(env, audioOut, 0, count, (const jshort *)pcm);
     }
     return count;
 }

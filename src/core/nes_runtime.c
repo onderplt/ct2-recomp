@@ -5,17 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Standard NES 2C02 RGB palette (0xFFRRGGBB) */
-static const uint32_t k_nes_palette[64] = {
-    0xFF626262, 0xFF001FB2, 0xFF2404C8, 0xFF5200B2, 0xFF730076, 0xFF800024, 0xFF730B00, 0xFF522800,
-    0xFF244400, 0xFF005700, 0xFF005C00, 0xFF005324, 0xFF003C76, 0xFF000000, 0xFF000000, 0xFF000000,
-    0xFFABABAB, 0xFF0D57FF, 0xFF4B30FF, 0xFF8A13FF, 0xFFBC08D6, 0xFFD21269, 0xFFC72E00, 0xFF9D5400,
-    0xFF607B00, 0xFF209800, 0xFF00A300, 0xFF009942, 0xFF007DB4, 0xFF000000, 0xFF000000, 0xFF000000,
-    0xFFFFFFFF, 0xFF53AEFF, 0xFF9085FF, 0xFFD365FF, 0xFFFF57FF, 0xFFFF5DCF, 0xFFFF7757, 0xFFFA9E00,
-    0xFFBDC700, 0xFF7AE700, 0xFF43F611, 0xFF26EF7E, 0xFF2CD5F6, 0xFF4E4E4E, 0xFF000000, 0xFF000000,
-    0xFFFFFFFF, 0xFFB6E1FF, 0xFFCED1FF, 0xFFE9C3FF, 0xFFFFBCFF, 0xFFFFBDF4, 0xFFFFC6C3, 0xFFFFD59A,
-    0xFFE9E681, 0xFFCEF481, 0xFFB6FB9A, 0xFFA9FACC, 0xFFA9F0F4, 0xFFB8B8B8, 0xFF000000, 0xFF000000
-};
+/* Active palette lookup uses video_enhance.c (Vibrant / Classic / Warm) */
 
 static const uint8_t k_apu_length_table[32] = {
     10, 254, 20,  2, 40,  4, 80,  6, 160,  8, 60, 10, 14, 12, 26, 14,
@@ -280,8 +270,9 @@ static void ppu_inc_y(ct2_nes_t *nes) {
 }
 
 static void ppu_render_scanline(ct2_nes_t *nes, int y) {
+    const uint32_t *pal_rgb = ct2_get_palette(nes->palette_mode);
     uint32_t *dst = &nes->framebuffer[y * CT2_SCREEN_W];
-    uint32_t bg_universal = k_nes_palette[nes->palette[0] & 0x3Fu];
+    uint32_t bg_universal = pal_rgb[nes->palette[0] & 0x3Fu];
     uint8_t bg_opaque[CT2_SCREEN_W];
     memset(bg_opaque, 0, sizeof(bg_opaque));
 
@@ -325,7 +316,7 @@ static void ppu_render_scanline(ct2_nes_t *nes, int y) {
 
             if (px != 0) {
                 bg_opaque[sx] = 1;
-                dst[sx] = k_nes_palette[nes->palette[(pal_hi | px) & 0x1Fu] & 0x3Fu];
+                dst[sx] = pal_rgb[nes->palette[(pal_hi | px) & 0x1Fu] & 0x3Fu];
             } else {
                 dst[sx] = bg_universal;
             }
@@ -386,7 +377,7 @@ static void ppu_render_scanline(ct2_nes_t *nes, int y) {
                 if (!spr_drawn[x]) {
                     spr_drawn[x] = 1;
                     if (!behind || !bg_opaque[x]) {
-                        dst[x] = k_nes_palette[nes->palette[(pal | px) & 0x1Fu] & 0x3Fu];
+                        dst[x] = pal_rgb[nes->palette[(pal | px) & 0x1Fu] & 0x3Fu];
                     }
                 }
             }
@@ -597,7 +588,13 @@ static void apu_step_cycles(ct2_nes_t *nes, int cpu_cycles) {
                     n_out = (float)(nes->noise.const_vol ? nes->noise.vol_env : nes->noise.env_decay);
                 }
                 float mix = 0.00752f * p_out + 0.00851f * t_out + 0.00494f * n_out;
-                int32_t s = (int32_t)(mix * 28000.0f);
+                /* Authentic NES analog filter: DC-blocking high-pass + warm 10kHz low-pass */
+                float hp = 0.996f * (nes->apu_hp_prev_out + mix - nes->apu_hp_prev_in);
+                nes->apu_hp_prev_in = mix;
+                nes->apu_hp_prev_out = hp;
+                float lp = nes->apu_lp_prev + 0.55f * (hp - nes->apu_lp_prev);
+                nes->apu_lp_prev = lp;
+                int32_t s = (int32_t)(lp * 32000.0f);
                 if (s > 32767) s = 32767;
                 if (s < -32768) s = -32768;
                 nes->audio_buf[nes->audio_samples++] = (int16_t)s;
@@ -1045,6 +1042,47 @@ void ct2_nes_reset(ct2_nes_t *nes) {
 void ct2_nes_set_input(ct2_nes_t *nes, int player, uint8_t buttons) {
     if (!nes || player < 0 || player > 1) return;
     nes->pad_state[player] = buttons;
+}
+
+void ct2_nes_set_palette(ct2_nes_t *nes, ct2_palette_mode_t mode) {
+    if (!nes) return;
+    nes->palette_mode = mode;
+}
+
+size_t ct2_nes_run_frames_audio(ct2_nes_t *nes, int num_frames, int16_t *audio_out, size_t max_samples) {
+    if (!nes || !nes->rom_loaded || num_frames <= 0) return 0;
+    if (num_frames == 1) {
+        ct2_nes_run_frame(nes);
+        size_t n = nes->audio_samples;
+        if (n > max_samples) n = max_samples;
+        if (audio_out && n > 0) {
+            memcpy(audio_out, nes->audio_buf, n * sizeof(int16_t));
+        }
+        return n;
+    }
+
+    /* Run multiple frames and downsample/average audio cleanly to 1 frame's duration (~735 samples) */
+    int16_t combined[CT2_AUDIO_BUF_CAP];
+    size_t total = 0;
+    for (int f = 0; f < num_frames; ++f) {
+        ct2_nes_run_frame(nes);
+        for (size_t i = 0; i < nes->audio_samples && total < CT2_AUDIO_BUF_CAP; ++i) {
+            combined[total++] = nes->audio_buf[i];
+        }
+    }
+    if (!audio_out || max_samples == 0 || total == 0) return 0;
+
+    size_t out_n = total / (size_t)num_frames;
+    if (out_n > max_samples) out_n = max_samples;
+    for (size_t i = 0; i < out_n; ++i) {
+        int32_t acc = 0;
+        size_t base = i * (size_t)num_frames;
+        for (int k = 0; k < num_frames; ++k) {
+            acc += combined[base + (size_t)k];
+        }
+        audio_out[i] = (int16_t)(acc / num_frames);
+    }
+    return out_n;
 }
 
 static void run_scanline_cpu(ct2_nes_t *nes, int target_cycles) {

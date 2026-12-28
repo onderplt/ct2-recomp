@@ -2,6 +2,7 @@
 #define CT2_NES_RUNTIME_H
 
 #include "ines.h"
+#include "video_enhance.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -141,6 +142,9 @@ struct ct2_nes {
     uint8_t  apu_frame_mode;
     uint32_t apu_frame_step;
     double   apu_sample_acc;
+    float    apu_hp_prev_in;
+    float    apu_hp_prev_out;
+    float    apu_lp_prev;
     int16_t  audio_buf[CT2_AUDIO_BUF_CAP];
     size_t   audio_samples;
 
@@ -150,6 +154,7 @@ struct ct2_nes {
     uint8_t  pad_strobe;
 
     /* Video output (256x240, 0xAARRGGBB / XRGB8888) */
+    ct2_palette_mode_t palette_mode;
     uint32_t framebuffer[CT2_SCREEN_W * CT2_SCREEN_H];
     uint64_t frame_count;
 
@@ -189,8 +194,11 @@ static inline void ct2_nes_set_zn(ct2_nes_t *nes, uint8_t v) {
 }
 
 /* Input & Emulation stepping */
-void ct2_nes_set_input(ct2_nes_t *nes, int player, uint8_t buttons);
-void ct2_nes_run_frame(ct2_nes_t *nes);
+void   ct2_nes_set_input(ct2_nes_t *nes, int player, uint8_t buttons);
+void   ct2_nes_set_palette(ct2_nes_t *nes, ct2_palette_mode_t mode);
+void   ct2_nes_run_frame(ct2_nes_t *nes);
+/* Run N frames in one display VSync and resample combined audio cleanly into 1 frame's PCM. */
+size_t ct2_nes_run_frames_audio(ct2_nes_t *nes, int num_frames, int16_t *audio_out, size_t max_samples);
 
 /* Save states (modern replacement for Japanese passwords) */
 bool ct2_nes_save_state_file(const ct2_nes_t *nes, const char *path);

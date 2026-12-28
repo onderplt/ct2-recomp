@@ -10,6 +10,7 @@ add_library(ct2recomp SHARED
     jni_bridge.c
     ${CT2_ROOT}/src/core/ines.c
     ${CT2_ROOT}/src/core/patcher.c
+    ${CT2_ROOT}/src/core/video_enhance.c
     ${CT2_ROOT}/src/core/nes_runtime.c
 )
 
