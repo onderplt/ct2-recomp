@@ -104,7 +104,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
             if (bytes != null && bytes.isNotEmpty()) {
                 cachedRomFile.writeBytes(bytes)
-                Toast.makeText(this, "ROM kaydedildi (${bytes.size / 1024} KB)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "ROM saved (${bytes.size / 1024} KB)", Toast.LENGTH_SHORT).show()
                 refreshLauncherUi()
             }
         }
@@ -115,7 +115,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
             if (bytes != null && bytes.isNotEmpty()) {
                 cachedPatchFile.writeBytes(bytes)
-                Toast.makeText(this, "Dil yaması eklendi (${bytes.size / 1024} KB)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Patch saved (${bytes.size / 1024} KB)", Toast.LENGTH_SHORT).show()
                 refreshLauncherUi()
             }
         }
@@ -356,7 +356,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
 
         btnPlayFresh = makeStyledButton(
-            "▶  Oyna (Başlat)",
+            "▶  Play",
             bgColor = 0xFF0284C7.toInt(),
             strokeColor = 0xFF38BDF8.toInt(),
             textSp = 15f
@@ -367,7 +367,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
 
         btnContinueAuto = makeStyledButton(
-            "↺  Devam Et",
+            "↺  Continue",
             bgColor = 0xFF059669.toInt(),
             strokeColor = 0xFF34D399.toInt(),
             textSp = 15f
@@ -390,12 +390,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-        val btnPickRom = makeStyledButton("📂 ROM Seç (.nes)") {
+        val btnPickRom = makeStyledButton("📂 Select ROM (.nes)") {
             pickRom.launch(arrayOf("*/*"))
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(0, 0, dp(6), 0) }
         }
-        val btnPickPatch = makeStyledButton("🌐 Dil Yaması (.ips/.bps)") {
+        val btnPickPatch = makeStyledButton("🌐 Patch (.ips/.bps)") {
             pickPatch.launch(arrayOf("*/*"))
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(6), 0, 0, 0) }
@@ -405,13 +405,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         card.addView(fileRow)
 
         btnClearPatch = makeStyledButton(
-            "✕ Dil Yamasını Kaldır",
+            "✕ Remove Language Patch",
             bgColor = 0xFF3B1D2A.toInt(),
             strokeColor = 0xFF7F1D1D.toInt(),
             textSp = 12f
         ) {
             if (cachedPatchFile.exists()) cachedPatchFile.delete()
-            Toast.makeText(this, "Yama kaldırıldı", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Patch removed", Toast.LENGTH_SHORT).show()
             refreshLauncherUi()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -422,7 +422,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         card.addView(btnClearPatch)
 
         val hint = TextView(this).apply {
-            text = "Oyun içi menü için Geri (Back) tuşuna veya sağ üstteki ☰ butonuna basın"
+            text = "Press Back, L2, or tap ☰ in-game to open the menu"
             setTextColor(0xFF64748B.toInt())
             textSize = 11f
             gravity = Gravity.CENTER
@@ -448,7 +448,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
 
         val drawerTitle = TextView(this).apply {
-            text = "CT2-RECOMP MENÜ"
+            text = "CT2-RECOMP MENU"
             setTextColor(Color.WHITE)
             textSize = 16f
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
@@ -457,7 +457,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         inner.addView(drawerTitle)
 
         val btnResume = makeStyledButton(
-            "▶  Oyuna Devam Et",
+            "▶  Resume Game",
             bgColor = 0xFF0284C7.toInt(),
             strokeColor = 0xFF38BDF8.toInt(),
             textSp = 14f
@@ -467,11 +467,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         inner.addView(btnResume)
 
         // --- SAVE SLOTS ---
-        inner.addView(makeSectionHeader("KAYIT YUVALARI (ŞİFRESİZ)"))
-        btnDrawerSlot = makeStyledButton("Aktif Yuva: Slot $activeSlot") {
+        inner.addView(makeSectionHeader("SAVE SLOTS"))
+        btnDrawerSlot = makeStyledButton("Active Slot: Slot $activeSlot") {
             activeSlot = (activeSlot % 5) + 1
             prefs.edit().putInt("slot", activeSlot).apply()
-            btnDrawerSlot.text = "Aktif Yuva: Slot $activeSlot"
+            btnDrawerSlot.text = "Active Slot: Slot $activeSlot"
         }.apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
                 setMargins(0, 0, 0, dp(6))
@@ -483,18 +483,18 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
-        val btnSave = makeStyledButton("💾 Kaydet", bgColor = 0xFF065F46.toInt(), strokeColor = 0xFF10B981.toInt()) {
+        val btnSave = makeStyledButton("💾 Save", bgColor = 0xFF065F46.toInt(), strokeColor = 0xFF10B981.toInt()) {
             val f = File(filesDir, "slot$activeSlot.state")
             val ok = nativeSaveState(f.absolutePath)
-            Toast.makeText(this, if (ok) "Slot $activeSlot kaydedildi" else "Kayıt başarısız", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, if (ok) "Saved to Slot $activeSlot" else "Save failed", Toast.LENGTH_SHORT).show()
             if (ok) closeDrawer()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(0, 0, dp(4), 0) }
         }
-        val btnLoad = makeStyledButton("📂 Yükle", bgColor = 0xFF1E3A8A.toInt(), strokeColor = 0xFF3B82F6.toInt()) {
+        val btnLoad = makeStyledButton("📂 Load", bgColor = 0xFF1E3A8A.toInt(), strokeColor = 0xFF3B82F6.toInt()) {
             val f = File(filesDir, "slot$activeSlot.state")
             val ok = nativeLoadState(f.absolutePath)
-            Toast.makeText(this, if (ok) "Slot $activeSlot yüklendi" else "Slot $activeSlot boş", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, if (ok) "Loaded Slot $activeSlot" else "Slot $activeSlot is empty", Toast.LENGTH_SHORT).show()
             if (ok) closeDrawer()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(4), 0, 0, 0) }
@@ -503,9 +503,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         saveRow.addView(btnLoad)
         inner.addView(saveRow)
 
-        val btnLoadAuto = makeStyledButton("↺ Otomatik Kaydı Yükle") {
+        val btnLoadAuto = makeStyledButton("↺ Load Auto-Save") {
             val ok = autoSaveFile.exists() && nativeLoadState(autoSaveFile.absolutePath)
-            Toast.makeText(this, if (ok) "Otomatik kayıt yüklendi" else "Otomatik kayıt yok", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, if (ok) "Auto-Save loaded" else "No Auto-Save found", Toast.LENGTH_SHORT).show()
             if (ok) closeDrawer()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
@@ -515,8 +515,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         inner.addView(btnLoadAuto)
 
         // --- SPEED & VIDEO ---
-        inner.addView(makeSectionHeader("HIZ & GÖRÜNTÜ"))
-        btnDrawerSpeed = makeStyledButton("Oyun Hızı: ${SPEED_LABELS[speedIdx.get()]}") {
+        inner.addView(makeSectionHeader("SPEED & VIDEO"))
+        btnDrawerSpeed = makeStyledButton("Speed: ${SPEED_LABELS[speedIdx.get()]}") {
             cycleSpeed()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
@@ -525,10 +525,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         inner.addView(btnDrawerSpeed)
 
-        btnDrawerFilter = makeStyledButton("Görüntü Filtresi: ${FILTER_LABELS[filterMode]}") {
+        btnDrawerFilter = makeStyledButton("Video Filter: ${FILTER_LABELS[filterMode]}") {
             filterMode = (filterMode + 1) % FILTER_LABELS.size
             prefs.edit().putInt("filter", filterMode).apply()
-            btnDrawerFilter.text = "Görüntü Filtresi: ${FILTER_LABELS[filterMode]}"
+            btnDrawerFilter.text = "Video Filter: ${FILTER_LABELS[filterMode]}"
             nativeSetVideoOptions(filterMode, paletteMode, true)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
@@ -537,10 +537,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         inner.addView(btnDrawerFilter)
 
-        btnDrawerPalette = makeStyledButton("Renk Paleti: ${PAL_LABELS[paletteMode]}") {
+        btnDrawerPalette = makeStyledButton("Color Palette: ${PAL_LABELS[paletteMode]}") {
             paletteMode = (paletteMode + 1) % PAL_LABELS.size
             prefs.edit().putInt("palette", paletteMode).apply()
-            btnDrawerPalette.text = "Renk Paleti: ${PAL_LABELS[paletteMode]}"
+            btnDrawerPalette.text = "Color Palette: ${PAL_LABELS[paletteMode]}"
             nativeSetVideoOptions(filterMode, paletteMode, true)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
@@ -549,10 +549,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         inner.addView(btnDrawerPalette)
 
-        btnDrawerAspect = makeStyledButton("Ekran Oranı: ${if (wideAspect) "Geniş (Wide)" else "4:3"}") {
+        btnDrawerAspect = makeStyledButton("Aspect Ratio: ${if (wideAspect) "Wide" else "4:3"}") {
             wideAspect = !wideAspect
             prefs.edit().putBoolean("wide", wideAspect).apply()
-            btnDrawerAspect.text = "Ekran Oranı: ${if (wideAspect) "Geniş (Wide)" else "4:3"}"
+            btnDrawerAspect.text = "Aspect Ratio: ${if (wideAspect) "Wide" else "4:3"}"
             applySurfaceAspect()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
@@ -560,20 +560,20 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         inner.addView(btnDrawerAspect)
 
         // --- CONTROLS ---
-        inner.addView(makeSectionHeader("KONTROLLER"))
-        btnDrawerTouch = makeStyledButton("Dokunmatik Tuşlar: ${if (showTouch) "Açık" else "Kapalı"}") {
+        inner.addView(makeSectionHeader("CONTROLS"))
+        btnDrawerTouch = makeStyledButton("Touch Controls: ${if (showTouch) "On" else "Off"}") {
             showTouch = !showTouch
             prefs.edit().putBoolean("show_touch", showTouch).apply()
             touchOverlay.visibility = if (showTouch) View.VISIBLE else View.GONE
-            btnDrawerTouch.text = "Dokunmatik Tuşlar: ${if (showTouch) "Açık" else "Kapalı"}"
+            btnDrawerTouch.text = "Touch Controls: ${if (showTouch) "On" else "Off"}"
         }.apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
         }
         inner.addView(btnDrawerTouch)
 
         // --- SYSTEM ---
-        inner.addView(makeSectionHeader("OYUN"))
-        val btnReset = makeStyledButton("↻ Yeniden Başlat (Reset)") {
+        inner.addView(makeSectionHeader("GAME"))
+        val btnReset = makeStyledButton("↻ Reset Game") {
             startFromCached(resumeAutoSave = false)
             closeDrawer()
         }.apply {
@@ -583,7 +583,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         inner.addView(btnReset)
 
-        val btnMainMenu = makeStyledButton("⌂ Ana Ekrana Dön", bgColor = 0xFF334155.toInt(), strokeColor = 0xFF475569.toInt()) {
+        val btnMainMenu = makeStyledButton("⌂ Back to Title", bgColor = 0xFF334155.toInt(), strokeColor = 0xFF475569.toInt()) {
             saveAutoState()
             closeDrawer()
             paused.set(true)
@@ -637,9 +637,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val hasAuto = autoSaveFile.exists()
 
         launcherStatus.text = when {
-            hasRom && hasPatch -> "✓ ROM Hazır (${cachedRomFile.length() / 1024} KB)  •  Dil Yaması: Aktif"
-            hasRom -> "✓ ROM Hazır (${cachedRomFile.length() / 1024} KB)  •  Dil Yaması: Yok"
-            else -> "Başlamak için Japonca .nes ROM dosyanızı seçin"
+            hasRom && hasPatch -> "✓ ROM Ready (${cachedRomFile.length() / 1024} KB)  •  Patch: Active"
+            hasRom -> "✓ ROM Ready (${cachedRomFile.length() / 1024} KB)  •  Patch: None"
+            else -> "Select your .nes ROM to get started"
         }
 
         btnPlayFresh.isEnabled = hasRom
@@ -727,8 +727,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val next = (speedIdx.get() + 1) % SPEED_LABELS.size
         speedIdx.set(next)
         runOnUiThread {
-            btnDrawerSpeed.text = "Oyun Hızı: ${SPEED_LABELS[next]}"
-            Toast.makeText(this, "Hız: ${SPEED_LABELS[next]}", Toast.LENGTH_SHORT).show()
+            btnDrawerSpeed.text = "Speed: ${SPEED_LABELS[next]}"
+            Toast.makeText(this, "Speed: ${SPEED_LABELS[next]}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -738,7 +738,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val patch = if (cachedPatchFile.exists()) cachedPatchFile.readBytes() else null
         val err = nativeLoadRom(rom, patch)
         if (err != null) {
-            Toast.makeText(this, "Hata: $err", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Error: $err", Toast.LENGTH_LONG).show()
             return
         }
         if (resumeAutoSave && autoSaveFile.exists()) {
