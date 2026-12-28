@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Blazing comet / shot speed trail (original geometric vector) -->
+    <path
+        android:pathData="M18,74 Q36,64 56,50 L64,62 Q40,74 18,74 Z"
+        android:fillColor="#F59E0B"
+        android:fillAlpha="0.85" />
+    <path
+        android:pathData="M24,62 Q40,54 58,44 L61,52 Q42,60 24,62 Z"
+        android:fillColor="#38BDF8"
+        android:fillAlpha="0.90" />
+    <path
+        android:pathData="M28,78 Q46,72 62,62 L64,66 Q46,76 28,78 Z"
+        android:fillColor="#FDE047"
+        android:fillAlpha="0.75" />
+
+    <!-- Outer glow ring around the ball -->
+    <path
+        android:pathData="M62,32 A22,22 0 1,0 62.01,32 Z"
+        android:fillColor="#38BDF8"
+        android:fillAlpha="0.22" />
+
+    <!-- Stylized soccer ball body -->
+    <path
+        android:pathData="M62,36 A18,18 0 1,0 62.01,36 Z"
+        android:fillColor="#F8FAFC" />
+
+    <!-- Center pentagon -->
+    <path
+        android:pathData="M62,47 L68,51.5 L65.8,58.5 L58.2,58.5 L56,51.5 Z"
+        android:fillColor="#0F172A" />
+
+    <!-- Outer pentagon accents -->
+    <path
+        android:pathData="M62,36 L67,40 L65,43 L59,43 L57,40 Z"
+        android:fillColor="#0F172A" />
+    <path
+        android:pathData="M78,48 L74,47 L72,51 L75,55 L79,53 Z"
+        android:fillColor="#0F172A" />
+    <path
+        android:pathData="M46,48 L50,47 L52,51 L49,55 L45,53 Z"
+        android:fillColor="#0F172A" />
+    <path
+        android:pathData="M69,68 L67,63 L71,61 L75,64 L73,67 Z"
+        android:fillColor="#0F172A" />
+    <path
+        android:pathData="M55,68 L57,63 L53,61 L49,64 L51,67 Z"
+        android:fillColor="#0F172A" />
+
+    <!-- Subtle seam lines -->
+    <path
+        android:pathData="M62,43 L62,47 M68,51.5 L72,51 M56,51.5 L52,51 M65.8,58.5 L67,63 M58.2,58.5 L57,63"
+        android:strokeWidth="1.4"
+        android:strokeColor="#334155" />
+
+    <!-- Crisp rim highlight -->
+    <path
+        android:pathData="M62,36 A18,18 0 1,0 62.01,36 Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#E2E8F0"
+        android:fillColor="#00000000" />
+</vector>
