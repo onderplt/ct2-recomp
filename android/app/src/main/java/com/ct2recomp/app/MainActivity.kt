@@ -52,25 +52,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         private val SPEED_LABELS  = arrayOf("1x", "1.5x", "2x", "3x")
         private val FILTER_LABELS = arrayOf("Sharp", "HD 2x", "CRT")
         private val PAL_LABELS    = arrayOf("Vibrant", "Classic", "Warm")
-        private val TEAMS = arrayOf(
-            "Sao Paulo Club", "Rio Youth", "Nankatsu SC", "Toho Academy",
-            "Furano FC", "Musashi FC", "Kunimi FC", "Japan Youth",
-            "Italy Youth", "France Youth", "Netherlands Youth", "Argentina Youth",
-            "Uruguay Youth", "Germany Youth", "Brazil Youth", "World All-Stars"
-        )
     }
 
     private external fun nativeInit()
     private external fun nativeSetVideoOptions(filterMode: Int, paletteMode: Int, cropOverscan: Boolean)
-    private external fun nativeLoadRosterJson(jsonBytes: ByteArray?): String?
-    private external fun nativeLoadCampaignJson(jsonBytes: ByteArray?): String?
-    private external fun nativeSetModeStory()
-    private external fun nativeSetModeExhibition(homeTeam: Int, awayTeam: Int, skipCutscenes: Boolean)
-    private external fun nativeSetModeCampaignStage(stageIdx: Int)
-    private external fun nativeGetCampaignStageCount(): Int
-    private external fun nativeGetCampaignInfo(): String
-    private external fun nativeGetStageSummary(stageIdx: Int): String
-    private external fun nativeGetStageCutscene(stageIdx: Int, isPost: Boolean): String
     private external fun nativeLoadRom(romBytes: ByteArray, patchBytes: ByteArray?): String?
     private external fun nativeSetInput(buttons: Int)
     private external fun nativeRunFrame(surface: android.view.Surface?, steps: Int, audioOut: ShortArray): Int
@@ -80,35 +65,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: SurfaceView
     private lateinit var touchOverlay: FrameLayout
     private lateinit var menuPill: Button
-
-    // Launcher screens
     private lateinit var launcherOverlay: FrameLayout
     private lateinit var launcherStatus: TextView
     private lateinit var btnPlayFresh: Button
     private lateinit var btnContinueAuto: Button
-    private lateinit var btnExhibition: Button
-    private lateinit var btnCustomCampaign: Button
     private lateinit var btnClearPatch: Button
 
-    // Exhibition & Campaign setup overlays
-    private lateinit var exhibitionOverlay: FrameLayout
-    private lateinit var btnExHome: Button
-    private lateinit var btnExAway: Button
-    private lateinit var btnExSkipCut: Button
-
-    private lateinit var campaignOverlay: FrameLayout
-    private lateinit var campInfoText: TextView
-    private lateinit var btnCampStage: Button
-
-    // Native Cutscene overlay (for Custom Campaign dialogues)
-    private lateinit var cutsceneOverlay: FrameLayout
-    private lateinit var cutSpeakerText: TextView
-    private lateinit var cutDialogueText: TextView
-    private var cutsceneLines: List<Pair<String, String>> = emptyList()
-    private var cutsceneIndex = 0
-    private var onCutsceneDone: (() -> Unit)? = null
-
-    // In-game slide-in side drawer
     private lateinit var drawerBackdrop: FrameLayout
     private lateinit var drawerPanel: ScrollView
     private lateinit var btnDrawerSlot: Button
@@ -117,12 +79,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var btnDrawerPalette: Button
     private lateinit var btnDrawerAspect: Button
     private lateinit var btnDrawerTouch: Button
-    private lateinit var drawerModeInfo: TextView
 
     private val cachedRomFile by lazy { File(filesDir, "cached.nes") }
     private val cachedPatchFile by lazy { File(filesDir, "cached.patch") }
-    private val cachedRosterFile by lazy { File(filesDir, "cached_roster.json") }
-    private val cachedCampaignFile by lazy { File(filesDir, "cached_campaign.json") }
     private val autoSaveFile by lazy { File(filesDir, "autosave.state") }
     private val prefs by lazy { getSharedPreferences("ct2_prefs", MODE_PRIVATE) }
 
@@ -131,12 +90,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var paletteMode = 0
     private var wideAspect = false
     private var showTouch = true
-
-    private var exHomeTeam = 7  // Japan Youth
-    private var exAwayTeam = 14 // Brazil Youth
-    private var exSkipCutscenes = false
-    private var activeCampaignStage = 0
-    private var activeModeName = "Story Mode"
 
     private val speedIdx = AtomicInteger(0)
     private val holdBoost = AtomicBoolean(false)
@@ -173,39 +126,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
-    private val pickRoster = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            if (bytes != null && bytes.isNotEmpty()) {
-                val err = nativeLoadRosterJson(bytes)
-                if (err != null) {
-                    Toast.makeText(this, "Roster error: $err", Toast.LENGTH_LONG).show()
-                } else {
-                    cachedRosterFile.writeBytes(bytes)
-                    Toast.makeText(this, "Roster JSON loaded", Toast.LENGTH_SHORT).show()
-                    refreshLauncherUi()
-                }
-            }
-        }
-    }
-
-    private val pickCampaign = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            if (bytes != null && bytes.isNotEmpty()) {
-                val err = nativeLoadCampaignJson(bytes)
-                if (err != null) {
-                    Toast.makeText(this, "Campaign error: $err", Toast.LENGTH_LONG).show()
-                } else {
-                    cachedCampaignFile.writeBytes(bytes)
-                    activeCampaignStage = 0
-                    Toast.makeText(this, "Custom Campaign loaded", Toast.LENGTH_SHORT).show()
-                    refreshCampaignUi()
-                }
-            }
-        }
-    }
-
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun roundedBg(fillColor: Int, strokeColor: Int = 0, radiusDp: Int = 12): GradientDrawable =
@@ -229,9 +149,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         textSize = textSp
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         background = roundedBg(bgColor, strokeColor, 10)
-        setPadding(dp(12), dp(8), dp(12), dp(8))
-        minHeight = dp(38)
-        minimumHeight = dp(38)
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        minHeight = dp(40)
+        minimumHeight = dp(40)
         isFocusable = true
         setOnClickListener { onClick() }
     }
@@ -343,26 +263,21 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             val arm = r * 0.36f
             val rad = dp(8).toFloat()
 
-            // Outer circular guide (makes diagonal thumb zones clear)
             canvas.drawCircle(cx, cy, r, bgPaint)
             canvas.drawCircle(cx, cy, r, strokePaint)
 
-            // Up
             rect.set(cx - arm, cy - r + dp(4), cx + arm, cy - arm * 0.6f)
             canvas.drawRoundRect(rect, rad, rad, if ((activeMask and BTN_UP) != 0) activePaint else armPaint)
             canvas.drawText("▲", cx, rect.centerY() + dp(5), arrowPaint)
 
-            // Down
             rect.set(cx - arm, cy + arm * 0.6f, cx + arm, cy + r - dp(4))
             canvas.drawRoundRect(rect, rad, rad, if ((activeMask and BTN_DOWN) != 0) activePaint else armPaint)
             canvas.drawText("▼", cx, rect.centerY() + dp(5), arrowPaint)
 
-            // Left
             rect.set(cx - r + dp(4), cy - arm, cx - arm * 0.6f, cy + arm)
             canvas.drawRoundRect(rect, rad, rad, if ((activeMask and BTN_LEFT) != 0) activePaint else armPaint)
             canvas.drawText("◀", rect.centerX(), cy + dp(5), arrowPaint)
 
-            // Right
             rect.set(cx + arm * 0.6f, cy - arm, cx + r - dp(4), cy + arm)
             canvas.drawRoundRect(rect, rad, rad, if ((activeMask and BTN_RIGHT) != 0) activePaint else armPaint)
             canvas.drawText("▶", rect.centerX(), cy + dp(5), arrowPaint)
@@ -377,7 +292,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             val deadzone = minOf(width, height) * 0.12
             if (dist < deadzone) return 0
 
-            // 8-way sectors (45 degrees each; supports all 4 diagonals cleanly)
             var deg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble()))
             if (deg < 0.0) deg += 360.0
             return when {
@@ -412,7 +326,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun buildTouchOverlay(): FrameLayout {
         val overlay = FrameLayout(this)
 
-        // Left: 8-way touch D-Pad (supports smooth sliding & all 4 diagonals)
         val dpad = TouchDpadView(this)
         overlay.addView(dpad, FrameLayout.LayoutParams(
             dp(164),
@@ -463,7 +376,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = roundedBg(0xD90F172A.toInt(), 0xFF1E3A5F.toInt(), 18)
-            setPadding(dp(24), dp(18), dp(24), dp(18))
+            setPadding(dp(28), dp(22), dp(28), dp(22))
         }
 
         val header = LinearLayout(this).apply {
@@ -472,7 +385,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.ic_launcher_foreground)
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply {
                 setMargins(0, 0, dp(12), 0)
             }
         }
@@ -480,13 +393,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val titleTxt = TextView(this).apply {
             text = "CT2-RECOMP"
             setTextColor(Color.WHITE)
-            textSize = 21f
+            textSize = 22f
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
         }
         val subTxt = TextView(this).apply {
-            text = "Story • Exhibition Match • Custom Campaign"
+            text = "v1.0 • Native Android Port"
             setTextColor(0xFF94A3B8.toInt())
-            textSize = 11.5f
+            textSize = 12f
         }
         titleCol.addView(titleTxt)
         titleCol.addView(subTxt)
@@ -496,56 +409,18 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         launcherStatus = TextView(this).apply {
             setTextColor(0xFFCBD5E1.toInt())
-            textSize = 11.5f
+            textSize = 12f
             gravity = Gravity.CENTER
             background = roundedBg(0xFF1E293B.toInt(), 0xFF334155.toInt(), 8)
-            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, dp(10), 0, dp(12)) }
+            ).apply { setMargins(0, dp(12), 0, dp(14)) }
         }
         card.addView(launcherStatus)
 
-        // Row 1: Story Play + Continue
         val playRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 0, 0, dp(8)) }
-        }
-        btnPlayFresh = makeStyledButton(
-            "▶  Story Mode",
-            bgColor = 0xFF0284C7.toInt(),
-            strokeColor = 0xFF38BDF8.toInt(),
-            textSp = 14f
-        ) {
-            activeModeName = "Story Mode"
-            nativeSetModeStory()
-            startFromCached(resumeAutoSave = false)
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(0, 0, dp(5), 0) }
-        }
-        btnContinueAuto = makeStyledButton(
-            "↺  Continue",
-            bgColor = 0xFF059669.toInt(),
-            strokeColor = 0xFF34D399.toInt(),
-            textSp = 14f
-        ) {
-            activeModeName = "Story Mode"
-            nativeSetModeStory()
-            startFromCached(resumeAutoSave = true)
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(5), 0, 0, 0) }
-        }
-        playRow.addView(btnPlayFresh)
-        playRow.addView(btnContinueAuto)
-        card.addView(playRow)
-
-        // Row 2: Exhibition Match + Custom Campaign
-        val modeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
@@ -553,32 +428,33 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(0, 0, 0, dp(10)) }
         }
-        btnExhibition = makeStyledButton(
-            "⚽  Exhibition Match",
-            bgColor = 0xFF4338CA.toInt(),
-            strokeColor = 0xFF818CF8.toInt(),
-            textSp = 13.5f
-        ) {
-            exhibitionOverlay.visibility = View.VISIBLE
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(0, 0, dp(5), 0) }
-        }
-        btnCustomCampaign = makeStyledButton(
-            "🏆  Custom Campaign",
-            bgColor = 0xFFB45309.toInt(),
-            strokeColor = 0xFFF59E0B.toInt(),
-            textSp = 13.5f
-        ) {
-            refreshCampaignUi()
-            campaignOverlay.visibility = View.VISIBLE
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(5), 0, 0, 0) }
-        }
-        modeRow.addView(btnExhibition)
-        modeRow.addView(btnCustomCampaign)
-        card.addView(modeRow)
 
-        // Row 3: ROM / Patch / Roster
+        btnPlayFresh = makeStyledButton(
+            "▶  Play",
+            bgColor = 0xFF0284C7.toInt(),
+            strokeColor = 0xFF38BDF8.toInt(),
+            textSp = 15f
+        ) { startFromCached(resumeAutoSave = false) }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                setMargins(0, 0, dp(6), 0)
+            }
+        }
+
+        btnContinueAuto = makeStyledButton(
+            "↺  Continue",
+            bgColor = 0xFF059669.toInt(),
+            strokeColor = 0xFF34D399.toInt(),
+            textSp = 15f
+        ) { startFromCached(resumeAutoSave = true) }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                setMargins(dp(6), 0, 0, 0)
+            }
+        }
+
+        playRow.addView(btnPlayFresh)
+        playRow.addView(btnContinueAuto)
+        card.addView(playRow)
+
         val fileRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -587,31 +463,25 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-        val btnPickRom = makeStyledButton("📂 ROM (.nes)", textSp = 12f) {
+        val btnPickRom = makeStyledButton("📂 Select ROM (.nes)") {
             pickRom.launch(arrayOf("*/*"))
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(0, 0, dp(4), 0) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(0, 0, dp(6), 0) }
         }
-        val btnPickPatch = makeStyledButton("🌐 Patch", textSp = 12f) {
+        val btnPickPatch = makeStyledButton("🌐 Patch (.ips/.bps)") {
             pickPatch.launch(arrayOf("*/*"))
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
-        }
-        val btnPickRoster = makeStyledButton("📋 Roster", textSp = 12f) {
-            pickRoster.launch(arrayOf("*/*"))
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(4), 0, 0, 0) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(6), 0, 0, 0) }
         }
         fileRow.addView(btnPickRom)
         fileRow.addView(btnPickPatch)
-        fileRow.addView(btnPickRoster)
         card.addView(fileRow)
 
         btnClearPatch = makeStyledButton(
             "✕ Remove Language Patch",
             bgColor = 0xFF3B1D2A.toInt(),
             strokeColor = 0xFF7F1D1D.toInt(),
-            textSp = 11.5f
+            textSp = 12f
         ) {
             if (cachedPatchFile.exists()) cachedPatchFile.delete()
             Toast.makeText(this, "Patch removed", Toast.LENGTH_SHORT).show()
@@ -619,269 +489,22 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(34)
-            ).apply { setMargins(0, dp(6), 0, 0) }
+                dp(36)
+            ).apply { setMargins(0, dp(8), 0, 0) }
         }
         card.addView(btnClearPatch)
 
-        container.addView(card, FrameLayout.LayoutParams(dp(460), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val hint = TextView(this).apply {
+            text = "Press Back, L2, or tap ☰ in-game to open the menu"
+            setTextColor(0xFF64748B.toInt())
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, 0)
+        }
+        card.addView(hint)
+
+        container.addView(card, FrameLayout.LayoutParams(dp(440), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         return container
-    }
-
-    private fun buildExhibitionOverlay(): FrameLayout {
-        val backdrop = FrameLayout(this).apply {
-            setBackgroundColor(0xCC020617.toInt())
-            visibility = View.GONE
-            isClickable = true
-        }
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg(0xFF0F172A.toInt(), 0xFF6366F1.toInt(), 16)
-            setPadding(dp(22), dp(18), dp(22), dp(18))
-        }
-
-        val title = TextView(this).apply {
-            text = "⚽  EXHIBITION MATCH"
-            setTextColor(Color.WHITE)
-            textSize = 17f
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            setPadding(0, 0, 0, dp(12))
-        }
-        card.addView(title)
-
-        btnExHome = makeStyledButton("Home Team: ${TEAMS[exHomeTeam]}") {
-            exHomeTeam = (exHomeTeam + 1) % TEAMS.size
-            btnExHome.text = "Home Team: ${TEAMS[exHomeTeam]}"
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
-                setMargins(0, 0, 0, dp(8))
-            }
-        }
-        card.addView(btnExHome)
-
-        btnExAway = makeStyledButton("Away Team: ${TEAMS[exAwayTeam]}") {
-            exAwayTeam = (exAwayTeam + 1) % TEAMS.size
-            btnExAway.text = "Away Team: ${TEAMS[exAwayTeam]}"
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
-                setMargins(0, 0, 0, dp(8))
-            }
-        }
-        card.addView(btnExAway)
-
-        btnExSkipCut = makeStyledButton("Intro Cutscenes: ${if (exSkipCutscenes) "Skip" else "Normal"}") {
-            exSkipCutscenes = !exSkipCutscenes
-            btnExSkipCut.text = "Intro Cutscenes: ${if (exSkipCutscenes) "Skip" else "Normal"}"
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
-                setMargins(0, 0, 0, dp(14))
-            }
-        }
-        card.addView(btnExSkipCut)
-
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnBack = makeStyledButton("Back") {
-            exhibitionOverlay.visibility = View.GONE
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(0, 0, dp(6), 0) }
-        }
-        val btnKickOff = makeStyledButton(
-            "▶  Kick Off",
-            bgColor = 0xFF4338CA.toInt(),
-            strokeColor = 0xFF818CF8.toInt(),
-            textSp = 14f
-        ) {
-            activeModeName = "Exhibition: ${TEAMS[exHomeTeam]} vs ${TEAMS[exAwayTeam]}"
-            nativeSetModeExhibition(exHomeTeam, exAwayTeam, exSkipCutscenes)
-            exhibitionOverlay.visibility = View.GONE
-            startFromCached(resumeAutoSave = false)
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1.4f).apply { setMargins(dp(6), 0, 0, 0) }
-        }
-        row.addView(btnBack)
-        row.addView(btnKickOff)
-        card.addView(row)
-
-        backdrop.addView(card, FrameLayout.LayoutParams(dp(400), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        return backdrop
-    }
-
-    private fun buildCampaignOverlay(): FrameLayout {
-        val backdrop = FrameLayout(this).apply {
-            setBackgroundColor(0xCC020617.toInt())
-            visibility = View.GONE
-            isClickable = true
-        }
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg(0xFF0F172A.toInt(), 0xFFF59E0B.toInt(), 16)
-            setPadding(dp(22), dp(18), dp(22), dp(18))
-        }
-
-        val title = TextView(this).apply {
-            text = "🏆  CUSTOM CAMPAIGN"
-            setTextColor(Color.WHITE)
-            textSize = 17f
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            setPadding(0, 0, 0, dp(8))
-        }
-        card.addView(title)
-
-        campInfoText = TextView(this).apply {
-            setTextColor(0xFFCBD5E1.toInt())
-            textSize = 12f
-            setPadding(0, 0, 0, dp(10))
-        }
-        card.addView(campInfoText)
-
-        btnCampStage = makeStyledButton("Stage 1") {
-            val count = maxOf(1, nativeGetCampaignStageCount())
-            activeCampaignStage = (activeCampaignStage + 1) % count
-            refreshCampaignUi()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
-                setMargins(0, 0, 0, dp(8))
-            }
-        }
-        card.addView(btnCampStage)
-
-        val btnLoadJson = makeStyledButton("📂 Load Custom Campaign (.json)") {
-            pickCampaign.launch(arrayOf("*/*"))
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
-                setMargins(0, 0, 0, dp(14))
-            }
-        }
-        card.addView(btnLoadJson)
-
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnBack = makeStyledButton("Back") {
-            campaignOverlay.visibility = View.GONE
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(0, 0, dp(6), 0) }
-        }
-        val btnStartStage = makeStyledButton(
-            "▶  Start Stage",
-            bgColor = 0xFFB45309.toInt(),
-            strokeColor = 0xFFF59E0B.toInt(),
-            textSp = 14f
-        ) {
-            launchCampaignStage(activeCampaignStage)
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1.4f).apply { setMargins(dp(6), 0, 0, 0) }
-        }
-        row.addView(btnBack)
-        row.addView(btnStartStage)
-        card.addView(row)
-
-        backdrop.addView(card, FrameLayout.LayoutParams(dp(440), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        return backdrop
-    }
-
-    private fun buildCutsceneOverlay(): FrameLayout {
-        val overlay = FrameLayout(this).apply {
-            setBackgroundColor(0xE6020617.toInt())
-            visibility = View.GONE
-            isClickable = true
-        }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg(0xFF0F172A.toInt(), 0xFF38BDF8.toInt(), 16)
-            setPadding(dp(24), dp(18), dp(24), dp(18))
-        }
-        cutSpeakerText = TextView(this).apply {
-            setTextColor(0xFF38BDF8.toInt())
-            textSize = 14f
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            setPadding(0, 0, 0, dp(8))
-        }
-        cutDialogueText = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            setPadding(0, 0, 0, dp(16))
-        }
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-        }
-        val btnSkip = makeStyledButton("Skip ⏭", bgColor = 0xFF334155.toInt()) {
-            finishCutscene()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)).apply {
-                setMargins(0, 0, dp(8), 0)
-            }
-        }
-        val btnNext = makeStyledButton("Next ▶", bgColor = 0xFF0284C7.toInt(), strokeColor = 0xFF38BDF8.toInt()) {
-            advanceCutscene()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38))
-        }
-        btnRow.addView(btnSkip)
-        btnRow.addView(btnNext)
-        box.addView(cutSpeakerText)
-        box.addView(cutDialogueText)
-        box.addView(btnRow)
-
-        overlay.addView(box, FrameLayout.LayoutParams(dp(500), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            setMargins(dp(20), 0, dp(20), dp(28))
-        })
-        return overlay
-    }
-
-    private fun showCutscene(raw: String, onDone: () -> Unit) {
-        val parsed = raw.lines()
-            .filter { it.contains("|") }
-            .map {
-                val parts = it.split("|", limit = 2)
-                Pair(parts[0], parts[1])
-            }
-        if (parsed.isEmpty()) {
-            onDone()
-            return
-        }
-        cutsceneLines = parsed
-        cutsceneIndex = 0
-        onCutsceneDone = onDone
-        paused.set(true)
-        cutSpeakerText.text = parsed[0].first
-        cutDialogueText.text = parsed[0].second
-        cutsceneOverlay.visibility = View.VISIBLE
-    }
-
-    private fun advanceCutscene() {
-        cutsceneIndex++
-        if (cutsceneIndex >= cutsceneLines.size) {
-            finishCutscene()
-        } else {
-            cutSpeakerText.text = cutsceneLines[cutsceneIndex].first
-            cutDialogueText.text = cutsceneLines[cutsceneIndex].second
-        }
-    }
-
-    private fun finishCutscene() {
-        cutsceneOverlay.visibility = View.GONE
-        val cb = onCutsceneDone
-        onCutsceneDone = null
-        cb?.invoke()
-    }
-
-    private fun launchCampaignStage(stageIdx: Int) {
-        val count = maxOf(1, nativeGetCampaignStageCount())
-        activeCampaignStage = stageIdx % count
-        activeModeName = nativeGetStageSummary(activeCampaignStage)
-        nativeSetModeCampaignStage(activeCampaignStage)
-        campaignOverlay.visibility = View.GONE
-        launcherOverlay.visibility = View.GONE
-
-        val preCut = nativeGetStageCutscene(activeCampaignStage, false)
-        showCutscene(preCut) {
-            startFromCached(resumeAutoSave = false)
-        }
-    }
-
-    private fun refreshCampaignUi() {
-        campInfoText.text = nativeGetCampaignInfo()
-        btnCampStage.text = nativeGetStageSummary(activeCampaignStage)
     }
 
     private fun buildSideDrawer(): FrameLayout {
@@ -902,17 +525,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             setTextColor(Color.WHITE)
             textSize = 16f
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            setPadding(dp(4), 0, dp(4), dp(4))
-        }
-        inner.addView(drawerTitle)
-
-        drawerModeInfo = TextView(this).apply {
-            text = activeModeName
-            setTextColor(0xFF94A3B8.toInt())
-            textSize = 11.5f
             setPadding(dp(4), 0, dp(4), dp(10))
         }
-        inner.addView(drawerModeInfo)
+        inner.addView(drawerTitle)
 
         val btnResume = makeStyledButton(
             "▶  Resume Game",
@@ -920,39 +535,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             strokeColor = 0xFF38BDF8.toInt(),
             textSp = 14f
         ) { closeDrawer() }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44))
         }
         inner.addView(btnResume)
 
-        // --- CAMPAIGN & MATCH CONTROLS ---
-        inner.addView(makeSectionHeader("CAMPAIGN & MATCH"))
-        val btnNextStage = makeStyledButton("⏭ Next Campaign Stage", bgColor = 0xFF92400E.toInt(), strokeColor = 0xFFF59E0B.toInt()) {
-            closeDrawer()
-            launchCampaignStage(activeCampaignStage + 1)
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
-                setMargins(0, 0, 0, dp(6))
-            }
-        }
-        inner.addView(btnNextStage)
-
-        val btnReplayCutscene = makeStyledButton("🎭 Play Stage Cutscene") {
-            closeDrawer()
-            val preCut = nativeGetStageCutscene(activeCampaignStage, false)
-            showCutscene(preCut) { paused.set(false) }
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38))
-        }
-        inner.addView(btnReplayCutscene)
-
-        // --- SAVE SLOTS ---
         inner.addView(makeSectionHeader("SAVE SLOTS"))
         btnDrawerSlot = makeStyledButton("Active Slot: Slot $activeSlot") {
             activeSlot = (activeSlot % 5) + 1
             prefs.edit().putInt("slot", activeSlot).apply()
             btnDrawerSlot.text = "Active Slot: Slot $activeSlot"
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
                 setMargins(0, 0, 0, dp(6))
             }
         }
@@ -968,7 +561,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             Toast.makeText(this, if (ok) "Saved to Slot $activeSlot" else "Save failed", Toast.LENGTH_SHORT).show()
             if (ok) closeDrawer()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(0, 0, dp(4), 0) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(0, 0, dp(4), 0) }
         }
         val btnLoad = makeStyledButton("📂 Load", bgColor = 0xFF1E3A8A.toInt(), strokeColor = 0xFF3B82F6.toInt()) {
             val f = File(filesDir, "slot$activeSlot.state")
@@ -976,7 +569,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             Toast.makeText(this, if (ok) "Loaded Slot $activeSlot" else "Slot $activeSlot is empty", Toast.LENGTH_SHORT).show()
             if (ok) closeDrawer()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(4), 0, 0, 0) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(4), 0, 0, 0) }
         }
         saveRow.addView(btnSave)
         saveRow.addView(btnLoad)
@@ -987,18 +580,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             Toast.makeText(this, if (ok) "Auto-Save loaded" else "No Auto-Save found", Toast.LENGTH_SHORT).show()
             if (ok) closeDrawer()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
                 setMargins(0, dp(6), 0, 0)
             }
         }
         inner.addView(btnLoadAuto)
 
-        // --- SPEED & VIDEO ---
-        inner.addView(makeSectionHeader("ANIMATION SPEED & VIDEO"))
-        btnDrawerSpeed = makeStyledButton("Animation Speed: ${SPEED_LABELS[speedIdx.get()]}") {
+        inner.addView(makeSectionHeader("SPEED & VIDEO"))
+        btnDrawerSpeed = makeStyledButton("Speed: ${SPEED_LABELS[speedIdx.get()]}") {
             cycleSpeed()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
                 setMargins(0, 0, 0, dp(6))
             }
         }
@@ -1010,7 +602,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             btnDrawerFilter.text = "Video Filter: ${FILTER_LABELS[filterMode]}"
             nativeSetVideoOptions(filterMode, paletteMode, true)
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
                 setMargins(0, 0, 0, dp(6))
             }
         }
@@ -1022,7 +614,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             btnDrawerPalette.text = "Color Palette: ${PAL_LABELS[paletteMode]}"
             nativeSetVideoOptions(filterMode, paletteMode, true)
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
                 setMargins(0, 0, 0, dp(6))
             }
         }
@@ -1034,11 +626,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             btnDrawerAspect.text = "Aspect Ratio: ${if (wideAspect) "Wide" else "4:3"}"
             applySurfaceAspect()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
         }
         inner.addView(btnDrawerAspect)
 
-        // --- CONTROLS ---
         inner.addView(makeSectionHeader("CONTROLS"))
         btnDrawerTouch = makeStyledButton("Touch Controls: ${if (showTouch) "On" else "Off"}") {
             showTouch = !showTouch
@@ -1046,17 +637,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             touchOverlay.visibility = if (showTouch) View.VISIBLE else View.GONE
             btnDrawerTouch.text = "Touch Controls: ${if (showTouch) "On" else "Off"}"
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
         }
         inner.addView(btnDrawerTouch)
 
-        // --- SYSTEM ---
         inner.addView(makeSectionHeader("GAME"))
-        val btnReset = makeStyledButton("↻ Reset Match / Game") {
+        val btnReset = makeStyledButton("↻ Reset Game") {
             startFromCached(resumeAutoSave = false)
             closeDrawer()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
                 setMargins(0, 0, 0, dp(6))
             }
         }
@@ -1071,7 +661,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             menuPill.visibility = View.GONE
             refreshLauncherUi()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
         }
         inner.addView(btnMainMenu)
 
@@ -1093,9 +683,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun openDrawer() {
-        if (launcherOverlay.visibility == View.VISIBLE || cutsceneOverlay.visibility == View.VISIBLE) return
+        if (launcherOverlay.visibility == View.VISIBLE) return
         paused.set(true)
-        drawerModeInfo.text = activeModeName
         drawerBackdrop.visibility = View.VISIBLE
         drawerPanel.translationX = dp(290).toFloat()
         drawerPanel.animate().translationX(0f).setDuration(180).start()
@@ -1104,7 +693,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun closeDrawer() {
         drawerPanel.animate().translationX(dp(290).toFloat()).setDuration(140).withEndAction {
             drawerBackdrop.visibility = View.GONE
-            if (launcherOverlay.visibility != View.VISIBLE && cutsceneOverlay.visibility != View.VISIBLE && romReady.get()) {
+            if (launcherOverlay.visibility != View.VISIBLE && romReady.get()) {
                 paused.set(false)
             }
             enterImmersive()
@@ -1114,24 +703,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun refreshLauncherUi() {
         val hasRom = cachedRomFile.exists()
         val hasPatch = cachedPatchFile.exists()
-        val hasRoster = cachedRosterFile.exists()
         val hasAuto = autoSaveFile.exists()
 
         launcherStatus.text = when {
-            hasRom -> buildString {
-                append("✓ ROM (${cachedRomFile.length() / 1024} KB)")
-                append(if (hasPatch) " • Patch: On" else " • Patch: Off")
-                if (hasRoster) append(" • Roster: On")
-            }
+            hasRom && hasPatch -> "✓ ROM Ready (${cachedRomFile.length() / 1024} KB)  •  Patch: Active"
+            hasRom -> "✓ ROM Ready (${cachedRomFile.length() / 1024} KB)  •  Patch: None"
             else -> "Select your .nes ROM to get started"
         }
 
         btnPlayFresh.isEnabled = hasRom
         btnPlayFresh.alpha = if (hasRom) 1.0f else 0.4f
-        btnExhibition.isEnabled = hasRom
-        btnExhibition.alpha = if (hasRom) 1.0f else 0.4f
-        btnCustomCampaign.isEnabled = hasRom
-        btnCustomCampaign.alpha = if (hasRom) 1.0f else 0.4f
         btnContinueAuto.visibility = if (hasRom && hasAuto) View.VISIBLE else View.GONE
         btnClearPatch.visibility = if (hasPatch) View.VISIBLE else View.GONE
     }
@@ -1148,12 +729,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         showTouch   = prefs.getBoolean("show_touch", true)
 
         nativeSetVideoOptions(filterMode, paletteMode, true)
-        if (cachedRosterFile.exists()) {
-            nativeLoadRosterJson(cachedRosterFile.readBytes())
-        }
-        if (cachedCampaignFile.exists()) {
-            nativeLoadCampaignJson(cachedCampaignFile.readBytes())
-        }
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
@@ -1195,33 +770,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        exhibitionOverlay = buildExhibitionOverlay()
-        root.addView(exhibitionOverlay, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-
-        campaignOverlay = buildCampaignOverlay()
-        root.addView(campaignOverlay, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-
-        cutsceneOverlay = buildCutsceneOverlay()
-        root.addView(cutsceneOverlay, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-
         setContentView(root)
         refreshLauncherUi()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
-                    cutsceneOverlay.visibility == View.VISIBLE -> finishCutscene()
-                    exhibitionOverlay.visibility == View.VISIBLE -> exhibitionOverlay.visibility = View.GONE
-                    campaignOverlay.visibility == View.VISIBLE -> campaignOverlay.visibility = View.GONE
                     drawerBackdrop.visibility == View.VISIBLE -> closeDrawer()
                     launcherOverlay.visibility != View.VISIBLE && romReady.get() -> openDrawer()
                     else -> finish()
@@ -1239,7 +793,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val next = (speedIdx.get() + 1) % SPEED_LABELS.size
         speedIdx.set(next)
         runOnUiThread {
-            btnDrawerSpeed.text = "Animation Speed: ${SPEED_LABELS[next]}"
+            btnDrawerSpeed.text = "Speed: ${SPEED_LABELS[next]}"
             Toast.makeText(this, "Speed: ${SPEED_LABELS[next]}", Toast.LENGTH_SHORT).show()
         }
     }
@@ -1295,12 +849,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (cutsceneOverlay.visibility == View.VISIBLE && event.repeatCount == 0) {
-            if (keyCode == KeyEvent.KEYCODE_BUTTON_A || keyCode == KeyEvent.KEYCODE_BUTTON_START) {
-                advanceCutscene()
-                return true
-            }
-        }
         if (keyCode == KeyEvent.KEYCODE_BUTTON_L2 && event.repeatCount == 0) {
             if (drawerBackdrop.visibility == View.VISIBLE) closeDrawer() else openDrawer()
             return true

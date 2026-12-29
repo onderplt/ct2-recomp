@@ -6,8 +6,6 @@
 
 #include "ines.h"
 #include "video_enhance.h"
-#include "ct2_mod.h"
-#include "ct2_campaign.h"
 #include "nes_runtime.h"
 
 #ifdef CT2_USE_STATIC_RECOMP
@@ -24,12 +22,8 @@
 #define AUDIO_BUF_SAMPLES 1024
 
 static ct2_nes_t g_nes;
-static ct2_mod_t g_mod;
-static ct2_session_t g_session;
 static bool g_running = true;
 static bool g_hold_boost = false;
-static char g_roster_path[MAX_PATH] = {0};
-static char g_campaign_path[MAX_PATH] = {0};
 static int  g_speed_idx = 0; /* 0=1x, 1=1.5x, 2=2x, 3=3x */
 static const char  *k_speed_labels[4]  = { "1x", "1.5x", "2x", "3x" };
 static ct2_video_filter_t g_filter     = CT2_FILTER_SCALE2X;
@@ -69,7 +63,6 @@ static void save_config(void) {
     if (!f) return;
     fprintf(f, "rom=%s\n", g_rom_path);
     fprintf(f, "patch=%s\n", g_patch_path);
-    fprintf(f, "roster=%s\n", g_roster_path);
     fprintf(f, "slot=%d\n", g_save_slot);
     fclose(f);
 }
@@ -85,8 +78,6 @@ static void load_config(void) {
             snprintf(g_rom_path, sizeof(g_rom_path), "%s", line + 4);
         } else if (strncmp(line, "patch=", 6) == 0 && g_patch_path[0] == '\0') {
             snprintf(g_patch_path, sizeof(g_patch_path), "%s", line + 6);
-        } else if (strncmp(line, "roster=", 7) == 0 && g_roster_path[0] == '\0') {
-            snprintf(g_roster_path, sizeof(g_roster_path), "%s", line + 7);
         } else if (strncmp(line, "slot=", 5) == 0) {
             int s = atoi(line + 5);
             if (s >= 1 && s <= 5) g_save_slot = s;
@@ -209,20 +200,6 @@ static bool load_current_rom(HWND owner, bool load_autosave) {
     }
     ct2_ines_free(&rom);
     ct2_nes_set_palette(&g_nes, g_palette);
-    ct2_mod_init(&g_mod);
-    if (g_roster_path[0] && file_exists(g_roster_path)) {
-        char merr[128] = {0};
-        if (ct2_mod_load_file(g_roster_path, &g_mod, merr, sizeof(merr))) {
-            ct2_mod_apply_rom(&g_mod, &g_nes);
-        }
-    }
-    ct2_session_init(&g_session);
-    if (g_campaign_path[0] && file_exists(g_campaign_path)) {
-        char cerr[128] = {0};
-        if (ct2_campaign_load_file(g_campaign_path, &g_session.campaign, cerr, sizeof(cerr))) {
-            ct2_session_set_campaign_stage(&g_session, 0);
-        }
-    }
     ct2_nes_load_sram_file(&g_nes, g_sram_path);
     if (load_autosave && file_exists(g_autosave_path)) {
         ct2_nes_load_state_file(&g_nes, g_autosave_path);
@@ -293,9 +270,6 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             g_palette = (ct2_palette_mode_t)((g_palette + 1) % 3);
             ct2_nes_set_palette(&g_nes, g_palette);
             update_title(hwnd, NULL);
-        } else if (wParam == VK_F8) {
-            ct2_session_set_campaign_stage(&g_session, g_session.current_stage + 1);
-            update_title(hwnd, "Next Campaign Stage");
         } else if (wParam == VK_F5) {
             char spath[64];
             get_slot_path(g_save_slot, spath, sizeof(spath));
@@ -375,10 +349,6 @@ int main(int argc, char **argv) {
             snprintf(g_rom_path, sizeof(g_rom_path), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--patch") == 0 && i + 1 < argc) {
             snprintf(g_patch_path, sizeof(g_patch_path), "%s", argv[++i]);
-        } else if (strcmp(argv[i], "--roster") == 0 && i + 1 < argc) {
-            snprintf(g_roster_path, sizeof(g_roster_path), "%s", argv[++i]);
-        } else if (strcmp(argv[i], "--campaign") == 0 && i + 1 < argc) {
-            snprintf(g_campaign_path, sizeof(g_campaign_path), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--pick") == 0) {
             force_pick = true;
         } else if (strcmp(argv[i], "--fresh") == 0) {
@@ -442,7 +412,7 @@ int main(int argc, char **argv) {
         }
         if (!g_running) break;
 
-        uint8_t live_in = poll_input(hwnd);
+        ct2_nes_set_input(&g_nes, 0, poll_input(hwnd));
 
         int steps = 1;
         if (g_hold_boost || g_speed_idx == 3) {
@@ -454,29 +424,7 @@ int main(int argc, char **argv) {
             steps = 1 + half_tick;
         }
 
-        int16_t combined[CT2_AUDIO_BUF_CAP];
-        size_t total_a = 0;
-        for (int f = 0; f < steps; ++f) {
-            ct2_nes_set_input(&g_nes, 0, live_in);
-            ct2_mod_tick_ram(&g_mod, &g_nes);
-            ct2_session_tick_hooks(&g_session, &g_nes);
-            ct2_nes_run_frame(&g_nes);
-            for (size_t k = 0; k < g_nes.audio_samples && total_a < CT2_AUDIO_BUF_CAP; ++k) {
-                combined[total_a++] = g_nes.audio_buf[k];
-            }
-        }
-        size_t n = 0;
-        if (steps == 1) {
-            n = total_a;
-            if (n > 0) memcpy(pcm_out, combined, n * sizeof(int16_t));
-        } else if (total_a > 0) {
-            n = total_a / (size_t)steps;
-            for (size_t i = 0; i < n; ++i) {
-                int32_t acc = 0;
-                for (int k = 0; k < steps; ++k) acc += combined[i * (size_t)steps + (size_t)k];
-                pcm_out[i] = (int16_t)(acc / steps);
-            }
-        }
+        size_t n = ct2_nes_run_frames_audio(&g_nes, steps, pcm_out, CT2_AUDIO_BUF_CAP);
         audio_submit(pcm_out, n);
         present_frame(hwnd);
 
