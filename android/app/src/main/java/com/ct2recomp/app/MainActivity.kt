@@ -1245,22 +1245,26 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun startFromCached(resumeAutoSave: Boolean) {
-        if (!cachedRomFile.exists()) return
-        val rom = cachedRomFile.readBytes()
-        val patch = if (cachedPatchFile.exists()) cachedPatchFile.readBytes() else null
-        val err = nativeLoadRom(rom, patch)
-        if (err != null) {
-            Toast.makeText(this, "Error: $err", Toast.LENGTH_LONG).show()
-            return
+        try {
+            if (!cachedRomFile.exists()) return
+            val rom = cachedRomFile.readBytes()
+            val patch = if (cachedPatchFile.exists()) cachedPatchFile.readBytes() else null
+            val err = nativeLoadRom(rom, patch)
+            if (err != null) {
+                Toast.makeText(this, "Error: $err", Toast.LENGTH_LONG).show()
+                return
+            }
+            if (resumeAutoSave && autoSaveFile.exists()) {
+                nativeLoadState(autoSaveFile.absolutePath)
+            }
+            romReady.set(true)
+            paused.set(false)
+            launcherOverlay.visibility = View.GONE
+            menuPill.visibility = View.VISIBLE
+            enterImmersive()
+        } catch (t: Throwable) {
+            Toast.makeText(this, "Launch error: ${t.message}", Toast.LENGTH_LONG).show()
         }
-        if (resumeAutoSave && autoSaveFile.exists()) {
-            nativeLoadState(autoSaveFile.absolutePath)
-        }
-        romReady.set(true)
-        paused.set(false)
-        launcherOverlay.visibility = View.GONE
-        menuPill.visibility = View.VISIBLE
-        enterImmersive()
     }
 
     private fun saveAutoState() {
@@ -1388,21 +1392,24 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             while (running.get()) {
                 val t0 = System.nanoTime()
                 if (romReady.get() && !paused.get()) {
-                    val steps = when {
-                        holdBoost.get() -> 3
-                        speedIdx.get() == 1 -> { halfTick = 1 - halfTick; 1 + halfTick }
-                        speedIdx.get() == 2 -> 2
-                        speedIdx.get() == 3 -> 3
-                        else -> 1
-                    }
-                    val n = nativeRunFrame(holder.surface, steps, pcm)
-                    if (n > 0) {
-                        audioTrack?.write(pcm, 0, n, AudioTrack.WRITE_NON_BLOCKING)
-                    }
-                    frameCounter += steps
-                    if (frameCounter >= 3600) {
-                        frameCounter = 0
-                        saveAutoState()
+                    val surf = holder.surface
+                    if (surf != null && surf.isValid) {
+                        val steps = when {
+                            holdBoost.get() -> 3
+                            speedIdx.get() == 1 -> { halfTick = 1 - halfTick; 1 + halfTick }
+                            speedIdx.get() == 2 -> 2
+                            speedIdx.get() == 3 -> 3
+                            else -> 1
+                        }
+                        val n = nativeRunFrame(surf, steps, pcm)
+                        if (n > 0) {
+                            audioTrack?.write(pcm, 0, n, AudioTrack.WRITE_NON_BLOCKING)
+                        }
+                        frameCounter += steps
+                        if (frameCounter >= 3600) {
+                            frameCounter = 0
+                            saveAutoState()
+                        }
                     }
                 }
                 val dt = System.nanoTime() - t0
