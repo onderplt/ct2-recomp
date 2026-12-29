@@ -11,8 +11,7 @@ set(CT2_CORE_SOURCES
     src/core/patcher.c
     src/core/video_enhance.c
     src/core/ct2_mod.c
-    src/core/ct2_hud.c
-    src/core/ct2_replay.c
+    src/core/ct2_campaign.c
     src/core/nes_runtime.c
 )
 

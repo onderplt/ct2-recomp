@@ -12,8 +12,7 @@ add_library(ct2recomp SHARED
     ${CT2_ROOT}/src/core/patcher.c
     ${CT2_ROOT}/src/core/video_enhance.c
     ${CT2_ROOT}/src/core/ct2_mod.c
-    ${CT2_ROOT}/src/core/ct2_hud.c
-    ${CT2_ROOT}/src/core/ct2_replay.c
+    ${CT2_ROOT}/src/core/ct2_campaign.c
     ${CT2_ROOT}/src/core/nes_runtime.c
 )
 
